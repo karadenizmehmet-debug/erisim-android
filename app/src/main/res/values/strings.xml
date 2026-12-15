@@ -1,17 +1,17 @@
 <resources>
     <string name="byedpi_docs">https://github.com/hufrea/byedpi/blob/v0.13/README.md</string>
     <string name="app_name">Erişim</string>
-    <string name="vpn_connect">Connect</string>
-    <string name="vpn_disconnect">Disconnect</string>
-    <string name="vpn_connected">Connected</string>
-    <string name="vpn_disconnected">Disconnected</string>
-    <string name="proxy_up">Proxy is up</string>
-    <string name="proxy_down">Proxy is down</string>
-    <string name="proxy_start">Start</string>
-    <string name="proxy_stop">Stop</string>
+    <string name="vpn_connect">Bağlan</string>
+    <string name="vpn_disconnect">Bağlantıyı kes</string>
+    <string name="vpn_connected">Bağlı</string>
+    <string name="vpn_disconnected">Bağlı değil</string>
+    <string name="proxy_up">Proxy açık</string>
+    <string name="proxy_down">Proxy kapalı</string>
+    <string name="proxy_start">Başlat</string>
+    <string name="proxy_stop">Durdur</string>
     <string name="settings">Settings</string>
-    <string name="vpn_permission_denied">VPN permission denied</string>
-    <string name="settings_unavailable">Please stop the VPN service before changing settings</string>
+    <string name="vpn_permission_denied">VPN izni verilmedi</string>
+    <string name="settings_unavailable">Ayarları değiştirmeden önce bağlantıyı kes</string>
     <string name="title_settings">Settings</string>
     <string name="save_logs">Save logs</string>
     <string name="reset_settings">Reset</string>
@@ -39,7 +39,7 @@
     <string name="version">Version</string>
     <string name="source_code_link">Source code</string>
     <string name="byedpi_readme_link">What does all of this mean?</string>
-    <string name="failed_to_start">Failed to start %1$s</string>
+    <string name="failed_to_start">Başlatılamadı: %1$s</string>
     <string name="vpn_channel_name">VPN</string>
     <string name="proxy_channel_name">Proxy</string>
     <string name="notification_title">ByeDPI</string>
@@ -72,4 +72,11 @@
     <string name="desync_https_category">HTTPS</string>
     <string name="byedpi_protocols_category">Protocols</string>
     <string name="byedpi_protocols_hint">Uncheck all to desync all traffic</string>
+    <string name="sites_title">Siteler</string>
+    <string name="add_site">+ Ekle</string>
+    <string name="delete_site">Sil</string>
+    <string name="credit_line">M. Karadeniz · Eğitim amaçlı yapılmıştır</string>
+    <string name="add_site_hint">site adresi (örn. pinterest.com)</string>
+    <string name="add_site_title">Site ekle</string>
+    <string name="restart_to_apply">Değişiklik için bağlan/bağlantıyı kes</string>
 </resources>

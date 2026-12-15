@@ -13,7 +13,11 @@ import android.os.Bundle
 import android.util.Log
 import android.view.Menu
 import android.view.MenuItem
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -147,6 +151,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        seedDefaultSites()
+        renderSites()
+        binding.btnAddSite.setOnClickListener { showAddSiteDialog() }
+
         val theme = getPreferences()
             .getString("app_theme", null)
         MainSettingsFragment.setTheme(theme ?: "system")
@@ -208,6 +216,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun start() {
+        applyWhitelist()
         when (getPreferences().mode()) {
             Mode.VPN -> {
                 val intentPrepare = VpnService.prepare(this)
@@ -268,4 +277,127 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
+    // ---------- Site listesi (Erişim) ----------
+    // Her satır: "domain|1" (aktif) veya "domain|0" (pasif)
+    private val sitesKey = "erisim_sites"
+
+    private fun loadSites(): MutableList<Pair<String, Boolean>> {
+        val raw = getPreferences().getString(sitesKey, "") ?: ""
+        val list = mutableListOf<Pair<String, Boolean>>()
+        for (line in raw.split("\n")) {
+            val t = line.trim()
+            if (t.isEmpty()) continue
+            val parts = t.split("|")
+            val domain = parts[0].trim()
+            if (domain.isEmpty()) continue
+            val enabled = parts.getOrNull(1) != "0"
+            list.add(domain to enabled)
+        }
+        return list
+    }
+
+    private fun saveSites(list: List<Pair<String, Boolean>>) {
+        val raw = list.joinToString("\n") { "${it.first}|${if (it.second) "1" else "0"}" }
+        getPreferences().edit().putString(sitesKey, raw).apply()
+    }
+
+    private fun seedDefaultSites() {
+        val prefs = getPreferences()
+        if (prefs.contains(sitesKey)) return
+        val defaults = listOf(
+            "scratch.mit.edu", "github.com", "githubusercontent.com",
+            "pinterest.com", "pinimg.com"
+        )
+        saveSites(defaults.map { it to true })
+    }
+
+    private fun normalizeDomain(input: String): String {
+        var d = input.trim()
+        val p = d.indexOf("://")
+        if (p >= 0) d = d.substring(p + 3)
+        val sl = d.indexOf('/')
+        if (sl >= 0) d = d.substring(0, sl)
+        return d.trim()
+    }
+
+    private fun renderSites() {
+        val container = binding.sitesContainer
+        container.removeAllViews()
+        val sites = loadSites()
+        for ((index, site) in sites.withIndex()) {
+            val row = layoutInflater.inflate(R.layout.item_site, container, false)
+            val check = row.findViewById<CheckBox>(R.id.site_check)
+            check.text = site.first
+            check.isChecked = site.second
+            check.setOnCheckedChangeListener { _, isChecked ->
+                val cur = loadSites().toMutableList()
+                if (index < cur.size) {
+                    cur[index] = cur[index].first to isChecked
+                    saveSites(cur)
+                    maybeNotifyRestart()
+                }
+            }
+            row.findViewById<com.google.android.material.button.MaterialButton>(R.id.site_delete)
+                .setOnClickListener {
+                    val cur = loadSites().toMutableList()
+                    if (index < cur.size) {
+                        cur.removeAt(index)
+                        saveSites(cur)
+                        renderSites()
+                        maybeNotifyRestart()
+                    }
+                }
+            container.addView(row)
+        }
+    }
+
+    private fun showAddSiteDialog() {
+        val input = EditText(this)
+        input.hint = getString(R.string.add_site_hint)
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val wrap = LinearLayout(this)
+        wrap.setPadding(pad, pad / 2, pad, 0)
+        wrap.addView(input)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.add_site_title)
+            .setView(wrap)
+            .setPositiveButton(R.string.add_site) { _, _ ->
+                val domain = normalizeDomain(input.text.toString())
+                if (domain.isNotEmpty()) {
+                    val cur = loadSites().toMutableList()
+                    if (cur.none { it.first.equals(domain, ignoreCase = true) }) {
+                        cur.add(domain to true)
+                        saveSites(cur)
+                        renderSites()
+                        maybeNotifyRestart()
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun maybeNotifyRestart() {
+        val (status, _) = appStatus
+        if (status == AppStatus.Running) {
+            Toast.makeText(this, R.string.restart_to_apply, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Aktif siteleri ByeDPI whitelist'ine yaz, whitelist modunu aç
+    private fun applyWhitelist() {
+        val enabled = loadSites().filter { it.second }.map { it.first }
+        val prefs = getPreferences()
+        val editor = prefs.edit()
+        editor.putBoolean("byedpi_enable_cmd_settings", false)
+        if (enabled.isEmpty()) {
+            editor.putString("byedpi_hosts_mode", "disable")
+        } else {
+            editor.putString("byedpi_hosts_mode", "whitelist")
+            editor.putString("byedpi_hosts_whitelist", enabled.joinToString("\n"))
+        }
+        editor.apply()
+    }
+
 }

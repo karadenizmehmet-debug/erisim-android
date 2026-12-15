@@ -1,0 +1,36 @@
+name: APK derle
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kodu çek (alt modüllerle)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: JDK 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Gradle hazırla
+        uses: gradle/actions/setup-gradle@v3
+
+      - name: APK derle (debug)
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --stacktrace
+
+      - name: APK'yı yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: Erisim-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

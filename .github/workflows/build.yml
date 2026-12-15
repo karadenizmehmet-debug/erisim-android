@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -28,9 +31,22 @@ jobs:
           chmod +x ./gradlew
           ./gradlew assembleDebug --stacktrace
 
-      - name: APK'yı yükle
+      - name: APK'yı yeniden adlandır
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/debug/*.apk out/Erisim.apk
+
+      - name: APK'yı Actions çıktısına yükle
         uses: actions/upload-artifact@v4
         with:
-          name: Erisim-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: Erisim-apk
+          path: out/Erisim.apk
           if-no-files-found: error
+
+      - name: Release'e APK koy
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Erişim son sürüm
+          files: out/Erisim.apk
+          body: "Erişim Android APK. Telefona kurmak için Erisim.apk dosyasini indir."

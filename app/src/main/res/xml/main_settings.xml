@@ -68,6 +68,12 @@
             tools:summary="1.0.0" />
 
         <Preference
+            android:key="credit"
+            android:title="M. Karadeniz"
+            android:summary="Eğitim amaçlı yapılmıştır"
+            android:selectable="false" />
+
+        <Preference
             android:key="source_code"
             android:title="@string/source_code_link"
             android:icon="@drawable/ic_github_36">

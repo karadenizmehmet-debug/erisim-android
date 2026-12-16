@@ -405,13 +405,21 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.strategy_label, currentStrategy(), STRATEGY_COUNT)
     }
 
-    // ciadpi parametreleri. 1 = Windows paketindeki zapret2 ayarının karşılığı:
-    // ClientHello'dan önce TCP MD5 imzalı sahte paket (sunucu atar, filtre yutar).
-    private fun strategyArgs(): String = when (currentStrategy()) {
-        1 -> "-f1 -S -t 64"
-        2 -> "-f1 -t 8 -r1+s"
-        3 -> "-d1+s -r1+s"
-        else -> "-s1+s -r1+s"
+    // ciadpi parametreleri. Windows paketi sahte paketi TCP MD5 ile gönderiyor;
+    // birçok Android çekirdeği TCP_MD5SIG desteklemiyor, o yüzden 1 = otomatik:
+    // filtre yönlendirme/sertifika hatası/RST verirse sıradaki yöntemi dener.
+    private fun strategyArgs(hosts: String): String {
+        val md5 = "$hosts-f1 -S -t 64"
+        val ipOpt = "$hosts-f1 -k -t 64"
+        val ttl4 = "$hosts-f1 -t 4 -r1+s"
+        val ttl6 = "$hosts-f1 -t 6 -r1+s"
+        val disorder = "$hosts-d1+s -r1+s"
+        return when (currentStrategy()) {
+            1 -> listOf(md5, ipOpt, ttl4, ttl6, disorder).joinToString(" -Ar,s,t ")
+            2 -> ipOpt
+            3 -> ttl4
+            else -> md5
+        }
     }
 
     // Aktif siteleri ByeDPI whitelist'ine yaz, whitelist modunu aç
@@ -421,7 +429,7 @@ class MainActivity : AppCompatActivity() {
         val hosts = if (enabled.isEmpty()) "" else "\"-H:${enabled.joinToString(" ")}\" "
         getPreferences().edit()
             .putBoolean("byedpi_enable_cmd_settings", true)
-            .putString("byedpi_cmd_args", "-i 127.0.0.1 -p $port $hosts${strategyArgs()}")
+            .putString("byedpi_cmd_args", "-i 127.0.0.1 -p $port ${strategyArgs(hosts)}")
             .apply()
     }
 

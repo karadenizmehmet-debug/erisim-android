@@ -405,20 +405,24 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.strategy_label, currentStrategy(), STRATEGY_COUNT)
     }
 
-    // ciadpi parametreleri. Windows paketi sahte paketi TCP MD5 ile gönderiyor;
-    // birçok Android çekirdeği TCP_MD5SIG desteklemiyor, o yüzden 1 = otomatik:
-    // filtre yönlendirme/sertifika hatası/RST verirse sıradaki yöntemi dener.
+    // ciadpi parametreleri. Windows paketi sahte ClientHello'yu TCP MD5 ile
+    // gönderiyor; bu telefonda TCP_MD5SIG yok ("Protocol not available"),
+    // MD5 kullanılırsa bağlantı hemen kapanıyor. Onun yerine sahte paket
+    // düşük TTL ile filtreye ulaşıp sunucuya varmadan ölüyor.
+    // -f-1: sahte paket neredeyse tam ClientHello boyunda (zapret gibi).
+    // 1 = otomatik: filtre RST/yönlendirme/sertifika hatası verirse sıradaki.
     private fun strategyArgs(hosts: String): String {
-        val md5 = "$hosts-f1 -S -t 64"
-        val ipOpt = "$hosts-f1 -k -t 64"
-        val ttl4 = "$hosts-f1 -t 4 -r1+s"
-        val ttl6 = "$hosts-f1 -t 6 -r1+s"
+        val ttl3 = "$hosts-f-1 -t 3"
+        val ttl5 = "$hosts-f-1 -t 5"
+        val ttl7 = "$hosts-f-1 -t 7"
+        val ttl10 = "$hosts-f-1 -t 10"
+        val ipOpt = "$hosts-f-1 -k"
         val disorder = "$hosts-d1+s -r1+s"
         return when (currentStrategy()) {
-            1 -> listOf(md5, ipOpt, ttl4, ttl6, disorder).joinToString(" -Ar,s,t ")
-            2 -> ipOpt
-            3 -> ttl4
-            else -> md5
+            1 -> listOf(ttl3, ttl5, ttl7, ttl10, disorder, ipOpt).joinToString(" -Ar,s,t ")
+            2 -> ttl5
+            3 -> ipOpt
+            else -> disorder
         }
     }
 

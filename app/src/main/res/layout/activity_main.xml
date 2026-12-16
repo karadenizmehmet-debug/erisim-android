@@ -40,6 +40,16 @@
         android:alpha="0.6"
         tools:text="127.0.0.1:1080" />
 
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_strategy"
+        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="12dp"
+        android:textAllCaps="false"
+        tools:text="Yöntem 1/4" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

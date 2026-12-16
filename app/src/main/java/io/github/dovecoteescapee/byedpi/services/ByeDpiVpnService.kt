@@ -2,8 +2,11 @@ package io.github.dovecoteescapee.byedpi.services
 
 import android.app.Notification
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import java.net.Inet4Address
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -179,8 +182,15 @@ class ByeDpiVpnService : LifecycleVpnService() {
 
         val sharedPreferences = getPreferences()
         val port = sharedPreferences.getString("byedpi_proxy_port", null)?.toInt() ?: 1080
-        val dns = sharedPreferences.getStringNotNull("dns_ip", "1.1.1.1")
         val ipv6 = sharedPreferences.getBoolean("ipv6_enable", false)
+        // MEB ağı dış DNS'i (1.1.1.1 vb.) engelliyor. Boş ya da eski varsayılan
+        // 1.1.1.1 ise ağın kendi DNS'ini kullan; bulunamazsa 1.1.1.1'e düş.
+        val userDns = sharedPreferences.getString("dns_ip", "")?.trim().orEmpty()
+        val dns = if (userDns.isEmpty() || userDns == "1.1.1.1") {
+            systemDns(ipv6) ?: "1.1.1.1"
+        } else {
+            userDns
+        }
 
         val tun2socksConfig = """
         | misc:
@@ -268,6 +278,21 @@ class ByeDpiVpnService : LifecycleVpnService() {
             R.string.vpn_notification_content,
             ByeDpiVpnService::class.java,
         )
+
+    // VPN kurulmadan önce aktif ağın (Wi-Fi/mobil) DNS sunucusunu al
+    private fun systemDns(ipv6: Boolean): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val lp = cm.getLinkProperties(cm.activeNetwork) ?: return null
+            lp.dnsServers
+                .firstOrNull { ipv6 || it is Inet4Address }
+                ?.hostAddress
+        } catch (e: Exception) {
+            Log.w(TAG, "System DNS not found", e)
+            null
+        }
+    }
 
     private fun createBuilder(dns: String, ipv6: Boolean): Builder {
         Log.d(TAG, "DNS: $dns")

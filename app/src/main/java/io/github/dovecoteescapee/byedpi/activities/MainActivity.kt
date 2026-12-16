@@ -405,28 +405,24 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.strategy_label, currentStrategy(), STRATEGY_COUNT)
     }
 
-    // ciadpi parametreleri. Windows paketi sahte ClientHello'yu TCP MD5 ile
-    // gönderiyor; bu telefonda TCP_MD5SIG yok ("Protocol not available"),
-    // MD5 kullanılırsa bağlantı hemen kapanıyor. Onun yerine sahte paket
-    // düşük TTL ile filtreye ulaşıp sunucuya varmadan ölüyor.
-    // -f-1: sahte paket neredeyse tam ClientHello boyunda (zapret gibi).
+    // ciadpi parametreleri. Önceki hata: -f-1 gerçek ClientHello'yu tüketiyordu
+    // (fake bölgeden sonra sunucuya sadece 1 bayt gidip reset oluyordu).
+    // Küçük fake (-f2) kullan: gerçek veri tam gider. Ayrıca md5 yok bu çekirdekte,
+    // fake düşük TTL ile filtreye ulaşıp sunucuya varmadan ölmeli.
     // 1 = otomatik: filtre RST/yönlendirme/sertifika hatası verirse sıradaki.
     private fun strategyArgs(hosts: String): String {
-        // 10:00'da çalışan yöntem -f-1 -k (IP seçenekli sahte) idi; başa alındı.
-        // Windows MD5'in TTL tahmini gerektirmeyen karşılığı.
-        val ipOpt = "$hosts-f-1 -k"
-        val ttl5 = "$hosts-f-1 -t 5"
-        val ttl8 = "$hosts-f-1 -t 8"
-        val ttl3 = "$hosts-f-1 -t 3"
-        val ttl12 = "$hosts-f-1 -t 12"
-        val fakeDis = "$hosts-f-1 -k -d1+s"
-        val disorder = "$hosts-d1+s -r1+s"
+        val splitSni = "$hosts-s1+s"
+        val disorderSni = "$hosts-d1+s"
+        val fakeTtl3 = "$hosts-f2 -t 3"
+        val fakeTtl5 = "$hosts-f2 -t 5"
+        val fakeTtl8 = "$hosts-f2 -t 8"
+        val tlsrec = "$hosts-r1+s -s1+s"
         return when (currentStrategy()) {
-            1 -> listOf(ipOpt, ttl5, ttl8, ttl3, ttl12, fakeDis, disorder)
-                 .joinToString(" -An,r,s,t ")
-            2 -> ipOpt
-            3 -> ttl8
-            else -> disorder
+            1 -> listOf(splitSni, disorderSni, fakeTtl3, fakeTtl5, fakeTtl8, tlsrec)
+                .joinToString(" -Ar,s,t ")
+            2 -> splitSni
+            3 -> disorderSni
+            else -> tlsrec
         }
     }
 

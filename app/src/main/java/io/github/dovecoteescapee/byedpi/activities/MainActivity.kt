@@ -154,6 +154,13 @@ class MainActivity : AppCompatActivity() {
         seedDefaultSites()
         renderSites()
         binding.btnAddSite.setOnClickListener { showAddSiteDialog() }
+        updateStrategyButton()
+        binding.btnStrategy.setOnClickListener {
+            val next = currentStrategy() % STRATEGY_COUNT + 1
+            getPreferences().edit().putInt(strategyKey, next).apply()
+            updateStrategyButton()
+            maybeNotifyRestart()
+        }
 
         val theme = getPreferences()
             .getString("app_theme", null)
@@ -385,12 +392,50 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- Atlatma yöntemi ----------
+    // Ağ (MEB filtresi) bir yöntemi yakalarsa kullanıcı sıradakini dener.
+    private val strategyKey = "erisim_strategy"
+    private val STRATEGY_COUNT = 4
+
+    private fun currentStrategy(): Int =
+        getPreferences().getInt(strategyKey, 1).coerceIn(1, STRATEGY_COUNT)
+
+    private fun updateStrategyButton() {
+        binding.btnStrategy.text =
+            getString(R.string.strategy_label, currentStrategy(), STRATEGY_COUNT)
+    }
+
+    private fun applyStrategy(editor: android.content.SharedPreferences.Editor) {
+        // Hepsinde TLS kaydı SNI'den bölünür, bölme konumu SNI'ye göre (+s)
+        editor.putBoolean("byedpi_desync_https", true)
+        editor.putBoolean("byedpi_desync_http", true)
+        editor.putBoolean("byedpi_split_at_host", true)
+        editor.putBoolean("byedpi_tlsrec_enabled", true)
+        editor.putBoolean("byedpi_tlsrec_at_sni", true)
+        editor.putString("byedpi_tlsrec_position", "1")
+        editor.putString("byedpi_split_position", "1")
+        editor.putBoolean("byedpi_host_mixed_case", false)
+        when (currentStrategy()) {
+            1 -> editor.putString("byedpi_desync_method", "disorder")
+            2 -> {
+                editor.putString("byedpi_desync_method", "fake")
+                editor.putString("byedpi_fake_ttl", "8")
+            }
+            3 -> {
+                editor.putString("byedpi_desync_method", "split")
+                editor.putBoolean("byedpi_host_mixed_case", true)
+            }
+            else -> editor.putString("byedpi_desync_method", "disoob")
+        }
+    }
+
     // Aktif siteleri ByeDPI whitelist'ine yaz, whitelist modunu aç
     private fun applyWhitelist() {
         val enabled = loadSites().filter { it.second }.map { it.first }
         val prefs = getPreferences()
         val editor = prefs.edit()
         editor.putBoolean("byedpi_enable_cmd_settings", false)
+        applyStrategy(editor)
         if (enabled.isEmpty()) {
             editor.putString("byedpi_hosts_mode", "disable")
         } else {

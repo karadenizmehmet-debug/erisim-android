@@ -412,16 +412,20 @@ class MainActivity : AppCompatActivity() {
     // -f-1: sahte paket neredeyse tam ClientHello boyunda (zapret gibi).
     // 1 = otomatik: filtre RST/yönlendirme/sertifika hatası verirse sıradaki.
     private fun strategyArgs(hosts: String): String {
-        val ttl3 = "$hosts-f-1 -t 3"
-        val ttl5 = "$hosts-f-1 -t 5"
-        val ttl7 = "$hosts-f-1 -t 7"
-        val ttl10 = "$hosts-f-1 -t 10"
+        // 10:00'da çalışan yöntem -f-1 -k (IP seçenekli sahte) idi; başa alındı.
+        // Windows MD5'in TTL tahmini gerektirmeyen karşılığı.
         val ipOpt = "$hosts-f-1 -k"
+        val ttl5 = "$hosts-f-1 -t 5"
+        val ttl8 = "$hosts-f-1 -t 8"
+        val ttl3 = "$hosts-f-1 -t 3"
+        val ttl12 = "$hosts-f-1 -t 12"
+        val fakeDis = "$hosts-f-1 -k -d1+s"
         val disorder = "$hosts-d1+s -r1+s"
         return when (currentStrategy()) {
-            1 -> listOf(ttl3, ttl5, ttl7, ttl10, disorder, ipOpt).joinToString(" -Ar,s,t ")
-            2 -> ttl5
-            3 -> ipOpt
+            1 -> listOf(ipOpt, ttl5, ttl8, ttl3, ttl12, fakeDis, disorder)
+                 .joinToString(" -An,r,s,t ")
+            2 -> ipOpt
+            3 -> ttl8
             else -> disorder
         }
     }

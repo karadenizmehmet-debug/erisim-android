@@ -12,11 +12,12 @@ using std::min;
 #include <shellapi.h>
 #include <dwmapi.h>
 #include <string>
+#include "bookmarks.h"
 #include "limiter.h"
 using namespace Gdiplus;
 
 static const wchar_t* APP_NAME = L"Erişim";
-static const wchar_t* APP_VER = L"v1.6";
+static const wchar_t* APP_VER = L"v1.7";
 static const wchar_t* DOMAINS =
     L"scratch.mit.edu,github.com,github.io,githubusercontent.com,githubassets.com,"
     L"steampowered.com,steamcommunity.com,steamstatic.com,steamcontent.com,steamserver.net,"
@@ -39,8 +40,15 @@ static const wchar_t* PROFILE2 =
     L" --lua-desync=fakedsplit:pos=1,host:ip_ttl=4:badsum:repeats=2"
     L" --hostlist-domains=rockstargames.com,rockstar-games.com,rockstargames.net";
 
-static const int W = 360, H = 484;  // istemci alanı (96 DPI)
-enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_COUNT };
+static const int W = 360, H = 534;  // istemci alanı (96 DPI)
+enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_APPS, BTN_BACK, BTN_ADDAPPS, BTN_COUNT };
+
+// 32 bit sürümde (Windows 7) winws2 yoktur, yalnızca internet uygulamaları bölümü çalışır.
+#ifdef _WIN64
+static const bool HAS_BYPASS = true;
+#else
+static const bool HAS_BYPASS = false;
+#endif
 
 static HWND g_hwnd;
 static HANDLE g_proc = nullptr;
@@ -54,6 +62,9 @@ static wchar_t g_dir[MAX_PATH];
 static wchar_t g_bin[MAX_PATH];  // dosyaların açıldığı klasör
 static wchar_t g_exe[MAX_PATH];
 static RectF g_btn[BTN_COUNT];
+static bool g_apps = !HAS_BYPASS;  // internet uygulamaları bölümü açık
+static std::wstring g_appsMsg;
+static bool g_appsOk = false;
 static HWND g_limEdit = nullptr;
 static HFONT g_limFont = nullptr;
 static std::wstring g_limText;  // kutudaki geçerli son değer, boş = sınırsız
@@ -74,6 +85,25 @@ static Theme Dark() {
     return {Color(255, 22, 24, 29),    Color(255, 243, 244, 246), Color(255, 156, 163, 175),
             Color(255, 34, 37, 44),    Color(255, 46, 50, 58),    Color(255, 40, 44, 51),
             Color(255, 34, 197, 94),   Color(255, 58, 63, 72),    Color(255, 248, 113, 113)};
+}
+
+// Bu iki işlev yalnızca Windows 10'da vardır, eski sürümlerde karşılıkları kullanılır.
+static int SystemDpi() {
+    typedef UINT(WINAPI * Fn)();
+    Fn f = (Fn)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForSystem");
+    if (f) return (int)f();
+    HDC dc = GetDC(nullptr);
+    int v = GetDeviceCaps(dc, LOGPIXELSX);
+    ReleaseDC(nullptr, dc);
+    return v;
+}
+static void WindowFrame(RECT* r, DWORD style) {
+    typedef BOOL(WINAPI * Fn)(LPRECT, DWORD, BOOL, DWORD, UINT);
+    Fn f = (Fn)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "AdjustWindowRectExForDpi");
+    if (f)
+        f(r, style, FALSE, 0, g_dpi);
+    else
+        AdjustWindowRectEx(r, style, FALSE, 0);
 }
 
 static REAL S(REAL v) { return v * g_dpi / 96.0f; }
@@ -365,7 +395,22 @@ static void Text(Graphics& g, const wchar_t* s, RectF r, REAL size, int style, C
 }
 
 static void Icon(Graphics& g, const wchar_t* glyph, RectF r, REAL size, Color c) {
-    Text(g, glyph, r, size, FontStyleRegular, c, StringAlignmentCenter, L"Segoe MDL2 Assets");
+    static const bool mdl2 = FontFamily(L"Segoe MDL2 Assets").IsAvailable();
+    if (mdl2) {
+        Text(g, glyph, r, size, FontStyleRegular, c, StringAlignmentCenter, L"Segoe MDL2 Assets");
+        return;
+    }
+    // Windows 7 ve 8'de MDL2 yok, Segoe UI Symbol karşılıkları kullanılır.
+    const wchar_t* alt = L"\u25CF";
+    switch (glyph[0]) {
+        case 0xE710: alt = L"+"; break;       // site ekle
+        case 0xE72D: alt = L"\u2197"; break;  // paylaş
+        case 0xE706: alt = L"\u2600"; break;  // gündüz
+        case 0xE708: alt = L"\u263E"; break;  // gece
+        case 0xE7E8: alt = L"\u25B6"; break;  // başlat
+        case 0xE72B: alt = L"\u2190"; break;  // geri
+    }
+    Text(g, alt, r, size * 1.2f, FontStyleRegular, c, StringAlignmentCenter, L"Segoe UI Symbol");
 }
 
 static void Chip(Graphics& g, const Theme& t, REAL cx, REAL y, const wchar_t* label) {
@@ -379,6 +424,47 @@ static void Chip(Graphics& g, const Theme& t, REAL cx, REAL y, const wchar_t* la
     g.FillEllipse(&dot, r.X + S(12), y + h / 2 - S(3.5f), S(7), S(7));
     Text(g, label, RectF(r.X + S(22), y, w - S(26), h), 13, FontStyleRegular, t.text,
          StringAlignmentNear);
+}
+
+static void Footer(Graphics& g, const Theme& t, REAL Wd) {
+    Text(g, L"Mehmet Karadeniz, 2026-2027", RectF(0, S(500), Wd, S(24)), 11, FontStyleRegular,
+         t.sub);
+}
+
+// ---------- internet uygulamaları bölümü ----------
+static void PaintApps(Graphics& g, const Theme& t, REAL Wd) {
+    REAL x = S(20);
+    if (HAS_BYPASS) {
+        g_btn[BTN_BACK] = RectF(S(14), S(58), S(32), S(32));
+        if (g_hover == BTN_BACK) FillRound(g, g_btn[BTN_BACK], S(10), t.hover);
+        Icon(g, L"\uE72B", g_btn[BTN_BACK], 14, t.text);
+        x = S(50);
+    }
+    Text(g, L"İnternet uygulamaları", RectF(x, S(58), Wd - x, S(32)), 17, FontStyleRegular, t.text,
+         StringAlignmentNear, L"Segoe UI Semibold");
+    Text(g, L"Chrome'un sık kullanılanlar çubuğuna klasör olarak eklenir",
+         RectF(S(20), S(92), Wd - S(30), S(22)), 12, FontStyleRegular, t.sub, StringAlignmentNear);
+    REAL row = S(30);
+    RectF box(S(20), S(122), Wd - S(40), row * bookmarks::SITE_COUNT + S(10));
+    FillRound(g, box, S(12), t.chip, &t.border);
+    SolidBrush dot(t.accent);
+    for (int i = 0; i < bookmarks::SITE_COUNT; i++) {
+        REAL y = box.Y + S(5) + row * i;
+        g.FillEllipse(&dot, box.X + S(14), y + row / 2 - S(3), S(6), S(6));
+        Text(g, bookmarks::SITES[i].name, RectF(box.X + S(28), y, box.Width - S(32), row), 13,
+             FontStyleRegular, t.text, StringAlignmentNear);
+    }
+    Text(g, g_appsMsg.c_str(), RectF(S(10), S(406), Wd - S(20), S(24)), 13, FontStyleRegular,
+         g_appsOk ? t.accent : t.danger);
+    g_btn[BTN_ADDAPPS] = RectF(S(40), S(438), Wd - S(80), S(48));
+    Color a = t.accent;
+    if (g_hover == BTN_ADDAPPS)
+        a = Color(255, (BYTE)max(0, a.GetR() - 18), (BYTE)max(0, a.GetG() - 18),
+                  (BYTE)max(0, a.GetB() - 18));
+    FillRound(g, g_btn[BTN_ADDAPPS], S(12), a);
+    Text(g, L"Chrome'a ekle", g_btn[BTN_ADDAPPS], 15, FontStyleRegular, Color(255, 255, 255, 255),
+         StringAlignmentCenter, L"Segoe UI Semibold");
+    Footer(g, t, Wd);
 }
 
 static void Paint(HDC hdc) {
@@ -395,6 +481,7 @@ static void Paint(HDC hdc) {
     SolidBrush bg(t.bg);
     g.FillRectangle(&bg, 0, 0, cw, ch);
     const REAL Wd = S(W);
+    for (RectF& b : g_btn) b = RectF();
 
     // Başlık: ad + sürüm
     Font titleF(L"Segoe UI Semibold", S(19), FontStyleRegular, UnitPixel);
@@ -409,12 +496,20 @@ static void Paint(HDC hdc) {
     g_btn[BTN_THEME] = RectF(Wd - S(20 + 36), S(12), S(36), S(36));
     g_btn[BTN_SHARE] = RectF(Wd - S(20 + 36 + 6 + 36), S(12), S(36), S(36));
     g_btn[BTN_SITES] = RectF(Wd - S(20 + 36 + 6 + 36 + 6 + 36), S(12), S(36), S(36));
+    if (g_apps) g_btn[BTN_SITES] = RectF();
     for (int i : {BTN_SITES, BTN_SHARE, BTN_THEME}) {
         if (g_hover == i) FillRound(g, g_btn[i], S(10), t.hover);
     }
-    Icon(g, L"", g_btn[BTN_SITES], 15, t.text);  // artı: site ekle
+    if (!g_apps) Icon(g, L"", g_btn[BTN_SITES], 15, t.text);  // artı: site ekle
     Icon(g, L"", g_btn[BTN_SHARE], 15, t.text);
     Icon(g, g_dark ? L"" : L"", g_btn[BTN_THEME], 15, t.text);
+
+    if (g_apps) {
+        PaintApps(g, t, Wd);
+        Graphics out(hdc);
+        out.DrawImage(&bmp, 0, 0);
+        return;
+    }
 
     // Durum dairesi
     REAL cx = Wd / 2, cy = S(150), r = S(56);
@@ -497,9 +592,12 @@ static void Paint(HDC hdc) {
              StringAlignmentCenter, L"Segoe UI Semibold");
     }
 
-    // Alt bilgi
-    Text(g, L"Mehmet Karadeniz, 2026-2027", RectF(0, S(448), Wd, S(24)), 11, FontStyleRegular,
-         t.sub);
+    // İnternet uygulamaları bölümüne geçiş
+    g_btn[BTN_APPS] = RectF(S(40), S(446), Wd - S(80), S(40));
+    FillRound(g, g_btn[BTN_APPS], S(12), g_hover == BTN_APPS ? t.hover : t.chip, &t.border);
+    Text(g, L"İnternet uygulamaları", g_btn[BTN_APPS], 14, FontStyleRegular, t.text);
+
+    Footer(g, t, Wd);
 
     Graphics out(hdc);
     out.DrawImage(&bmp, 0, 0);
@@ -614,7 +712,7 @@ static void OpenManager() {
     int ww = (int)S(400), wh = (int)S(440);
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
     RECT r{0, 0, ww, wh};
-    AdjustWindowRectExForDpi(&r, style, FALSE, 0, g_dpi);
+    WindowFrame(&r, style);
     RECT pr;
     GetWindowRect(g_hwnd, &pr);
     HWND h = CreateWindowExW(0, L"ErisimMgr", L"Site Ekle", style, pr.left + (int)S(20),
@@ -713,8 +811,24 @@ static void Toggle() {
     InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 
+static void ShowApps(bool on) {
+    g_apps = on;
+    g_hover = -1;
+    g_appsMsg.clear();
+    if (g_limEdit) ShowWindow(g_limEdit, on ? SW_HIDE : SW_SHOW);
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+
 static void Click(int id) {
     switch (id) {
+        case BTN_APPS:
+        case BTN_BACK:
+            ShowApps(id == BTN_APPS);
+            break;
+        case BTN_ADDAPPS:
+            g_appsMsg = bookmarks::Add(g_hwnd, g_appsOk);
+            InvalidateRect(g_hwnd, nullptr, FALSE);
+            break;
         case BTN_MAIN:
         case BTN_CIRCLE:
             Toggle();
@@ -724,7 +838,7 @@ static void Click(int id) {
             SaveTheme();
             ApplyTitleBar();
             InvalidateRect(g_hwnd, nullptr, FALSE);
-            InvalidateRect(g_limEdit, nullptr, TRUE);
+            if (g_limEdit) InvalidateRect(g_limEdit, nullptr, TRUE);
             break;
         case BTN_SHARE:
             Share();
@@ -741,7 +855,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             g_hwnd = h;
             ApplyTitleBar();
             SetTimer(h, 1, 700, nullptr);
-            CreateLimit(h);
+            if (HAS_BYPASS) CreateLimit(h);
             return 0;
         case WM_COMMAND:
             if (LOWORD(wp) == ID_LIMIT && g_limEdit) {
@@ -807,25 +921,27 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_KEYDOWN:
-            if (wp == VK_SPACE || wp == VK_RETURN) Toggle();
+            if (!g_apps && (wp == VK_SPACE || wp == VK_RETURN)) Toggle();
             return 0;
         case WM_DPICHANGED: {
             g_dpi = HIWORD(wp);
             RECT* r = (RECT*)lp;
             SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
                          SWP_NOZORDER | SWP_NOACTIVATE);
-            LayoutLimit();
+            if (g_limEdit) LayoutLimit();
             InvalidateRect(h, nullptr, FALSE);
             return 0;
         }
         case WM_QUERYENDSESSION:
             return TRUE;
         case WM_ENDSESSION:
-            if (wp) StopBypass();
+            if (wp && HAS_BYPASS) StopBypass();
             return 0;
         case WM_CLOSE:
-            CommitLimit();
-            StopBypass();
+            if (HAS_BYPASS) {
+                CommitLimit();
+                StopBypass();
+            }
             DestroyWindow(h);
             return 0;
         case WM_DESTROY:
@@ -857,10 +973,13 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     LoadTheme();
     LoadCustom();
     LoadLimit();
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     // Önceki oturumdan kalanları temizle
-    KillByName(L"winws2.exe");
-    RemoveDriverService();
+    if (HAS_BYPASS) {
+        KillByName(L"winws2.exe");
+        RemoveDriverService();
+    }
 
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = WndProc;
@@ -871,10 +990,10 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     wc.lpszClassName = L"ErisimWnd";
     RegisterClassExW(&wc);
 
-    g_dpi = GetDpiForSystem();
+    g_dpi = SystemDpi();
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     RECT r{0, 0, (LONG)S(W), (LONG)S(H)};
-    AdjustWindowRectExForDpi(&r, style, FALSE, 0, g_dpi);
+    WindowFrame(&r, style);
     int ww = r.right - r.left, wh = r.bottom - r.top;
     RECT wa;
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);

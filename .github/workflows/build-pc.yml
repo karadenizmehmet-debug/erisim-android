@@ -28,13 +28,17 @@ jobs:
           x86_64-w64-mingw32-windres app.rc -O coff -o app.res
           x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static -s \
             erisim.cpp app.res -o Erisim.exe \
-            -lgdiplus -ldwmapi -lshell32 -ladvapi32 -luser32 -lgdi32
+            -lgdiplus -ldwmapi -lshell32 -ladvapi32 -luser32 -lgdi32 -lole32
+          i686-w64-mingw32-windres -DERISIM32 app.rc -O coff -o app32.res
+          i686-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static -s \
+            erisim.cpp app32.res -o Erisim-32bit.exe \
+            -lgdiplus -ldwmapi -lshell32 -ladvapi32 -luser32 -lgdi32 -lole32
 
       - name: Artifact yükle
         uses: actions/upload-artifact@v4
         with:
           name: Erisim-exe
-          path: pc/Erisim.exe
+          path: pc/Erisim*.exe
           if-no-files-found: error
 
       - name: Release'e koy (pc-latest)
@@ -42,5 +46,7 @@ jobs:
         with:
           tag_name: pc-latest
           name: Erisim PC son surum
-          files: pc/Erisim.exe
-          body: "Erisim Windows EXE (v1.6: hiz siniri). Erisim.exe indir, yonetici olarak calistir."
+          files: |
+            pc/Erisim.exe
+            pc/Erisim-32bit.exe
+          body: "Erisim Windows EXE (v1.7). 64 bit Windows: Erisim.exe. 32 bit Windows 7: Erisim-32bit.exe (yalnizca internet uygulamalari bolumu)."

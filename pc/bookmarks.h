@@ -15,6 +15,7 @@ namespace bookmarks {
 struct Site {
     const wchar_t* name;
     const char* url;
+    bool onBar;  // true: klasörün içine değil, çubukta klasörün yanına
 };
 static const wchar_t* FOLDER = L"İnternet Uygulamaları";
 static const Site SITES[] = {
@@ -27,6 +28,11 @@ static const Site SITES[] = {
     {L"MapCrunch - Random Street View", "https://www.mapcrunch.com/"},
     {L"Thisissand", "https://thisissand.com/"},
     {L"Checkbox Race!", "https://checkboxrace.com/"},
+    {L"Wayground",
+     "https://wayground.com/join?source=marketing_page_nav_btn&pageSource=marketing"
+     "&cta_id=nav-enter_code",
+     true},
+    {L"Kahoot!", "https://kahoot.it/", true},
 };
 static const int SITE_COUNT = sizeof(SITES) / sizeof(SITES[0]);
 
@@ -194,24 +200,31 @@ static int Merge(Json& root) {
     if (!items || items->type != '[') return -1;
     long long id = MaxId(*roots);
     std::string fname = Utf8(FOLDER);
-    Json* folder = nullptr;
-    for (auto& k : items->kids)
-        if (k.second.Str("type") == "folder" && k.second.Str("name") == fname) {
-            folder = &k.second;
-            break;
-        }
-    if (!folder) {
+    size_t at = 0;
+    while (at < items->kids.size() && !(items->kids[at].second.Str("type") == "folder" &&
+                                        items->kids[at].second.Str("name") == fname))
+        at++;
+    if (at == items->kids.size())
         items->kids.emplace_back("", MakeNode(++id, fname, "folder", nullptr));
-        folder = &items->kids.back().second;
-    }
-    Json* list = folder->Get("children");
+    Json* list = items->kids[at].second.Get("children");
     if (!list || list->type != '[') return -1;
     int added = 0;
     for (const Site& s : SITES) {
+        if (s.onBar) continue;
         bool have = false;
         for (auto& k : list->kids) have = have || k.second.Str("url") == s.url;
         if (have) continue;
         list->kids.emplace_back("", MakeNode(++id, Utf8(s.name), "url", s.url));
+        added++;
+    }
+    // Buradan sonra list geçersizdir, çubuğa ekleme diziyi yeniden yerleştirir.
+    for (const Site& s : SITES) {
+        if (!s.onBar) continue;
+        bool have = false;
+        for (auto& k : items->kids) have = have || k.second.Str("url") == s.url;
+        if (have) continue;
+        items->kids.emplace(items->kids.begin() + ++at, "",
+                            MakeNode(++id, Utf8(s.name), "url", s.url));
         added++;
     }
     // Sağlama toplamı artık eski içeriğe ait. Chrome yoksa yeniden hesaplar.
@@ -347,8 +360,8 @@ static int ChromeWindows(const std::vector<DWORD>& pids, bool close) {
 // Pencereleri normal yoldan kapatır. Penceresi kalmayan arka plan süreçlerini sonlandırır.
 static bool CloseChrome() {
     std::vector<DWORD> pids = ChromePids(nullptr);
-    ChromeWindows(pids, true);
     for (int i = 0; i < 40; i++) {
+        if (i % 10 == 0) ChromeWindows(pids, true);  // yeni açılan pencere de yakalansın
         Sleep(200);
         pids = ChromePids(nullptr);
         if (pids.empty()) return true;
@@ -364,14 +377,26 @@ static bool CloseChrome() {
 }
 
 // Sonuç metnini döndürür. ok başarı durumudur. Kullanıcı vazgeçerse metin boştur.
-static std::wstring Add(HWND owner, bool& ok) {
+// ask false ise Chrome sormadan kapatılır (/ekle ile sessiz çalışma).
+static std::wstring Add(HWND owner, bool& ok, bool ask = true) {
     ok = false;
     std::wstring ud = UserData();
     if (ud.empty() || !Exists(ud)) return L"Chrome bulunamadı, bir kez açıp tekrar dene";
+    std::wstring dir = ProfileDir(ud), file = dir + L"\\Bookmarks";
+    {
+        // Eklenecek bir şey yoksa Chrome'a hiç dokunma.
+        std::string cur;
+        Json c;
+        if (ReadAll(file, cur) && Parse(cur, c) && Merge(c) == 0) {
+            ok = true;
+            return L"Hepsi zaten ekli";
+        }
+    }
     std::wstring exe;
     bool running = !ChromePids(&exe).empty();
     if (running) {
-        if (MessageBoxW(owner,
+        if (ask &&
+            MessageBoxW(owner,
                         L"Eklemek için Chrome'un kapanması gerekiyor.\n"
                         L"Açık sekmeler kapanacak, ardından Chrome yeniden açılacak.\n\n"
                         L"Devam edilsin mi?",
@@ -381,7 +406,6 @@ static std::wstring Add(HWND owner, bool& ok) {
         if (!CloseChrome()) return L"Chrome kapanmadı, elle kapatıp tekrar dene";
     }
     std::wstring res;
-    std::wstring dir = ProfileDir(ud), file = dir + L"\\Bookmarks";
     std::string s = EMPTY_FILE;
     Json j;
     int added = -1;

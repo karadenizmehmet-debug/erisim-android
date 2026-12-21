@@ -49,4 +49,5 @@ jobs:
           files: |
             pc/Erisim.exe
             pc/Erisim-32bit.exe
-          body: "Erisim Windows EXE (v1.7). 64 bit Windows: Erisim.exe. 32 bit Windows 7: Erisim-32bit.exe (yalnizca internet uygulamalari bolumu)."
+            pc/Siteleri-Ekle.bat
+          body: "Erisim Windows EXE (v1.8). 64 bit Windows: Erisim.exe. 32 bit Windows 7: Erisim-32bit.exe (yalnizca internet uygulamalari bolumu)."

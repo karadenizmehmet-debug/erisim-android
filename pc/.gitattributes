@@ -1,3 +1,4 @@
 *.exe binary
 *.dll binary
 *.sys binary
+*.bat binary

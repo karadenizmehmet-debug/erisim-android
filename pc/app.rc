@@ -1,0 +1,35 @@
+#pragma code_page(65001)
+#include <winver.h>
+1 ICON "app.ico"
+1 24 "app.manifest"
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 1,5,0,0
+PRODUCTVERSION 1,5,0,0
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041f04b0"
+    BEGIN
+      VALUE "CompanyName", "Mehmet Karadeniz"
+      VALUE "FileDescription", "Erisim - Scratch, GitHub, Steam, Epic, Rockstar"
+      VALUE "FileVersion", "1.5.0"
+      VALUE "ProductName", "Erisim"
+      VALUE "ProductVersion", "1.5.0"
+      VALUE "LegalCopyright", "Mehmet Karadeniz, 2026-2027"
+      VALUE "OriginalFilename", "Erisim.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x041f, 1200
+  END
+END
+101 RCDATA "payload/winws2.exe"
+102 RCDATA "payload/cygwin1.dll"
+103 RCDATA "payload/WinDivert.dll"
+104 RCDATA "payload/WinDivert64.sys"
+105 RCDATA "payload/lua/lib.lua"
+106 RCDATA "payload/lua/antidpi.lua"
+107 RCDATA "payload/lua/auto.lua"

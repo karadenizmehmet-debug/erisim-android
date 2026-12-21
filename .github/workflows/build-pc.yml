@@ -1,0 +1,46 @@
+name: PC EXE derle
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'pc/**'
+      - '.github/workflows/build-pc.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pc
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: MinGW kur
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+
+      - name: Derle
+        run: |
+          x86_64-w64-mingw32-windres app.rc -O coff -o app.res
+          x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static -s \
+            erisim.cpp app.res -o Erisim.exe \
+            -lgdiplus -ldwmapi -lshell32 -ladvapi32 -luser32 -lgdi32
+
+      - name: Artifact yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: Erisim-exe
+          path: pc/Erisim.exe
+          if-no-files-found: error
+
+      - name: Release'e koy (pc-latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: pc-latest
+          name: Erisim PC son surum
+          files: pc/Erisim.exe
+          body: "Erisim Windows EXE (v1.5). Erisim.exe indir, yonetici olarak calistir."

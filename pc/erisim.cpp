@@ -1,0 +1,759 @@
+// Erişim - Scratch ve GitHub erişim aracı (zapret2/winws2 başlatıcı)
+// Mehmet Karadeniz, 2026-2027
+#define UNICODE
+#define _UNICODE
+#define NOMINMAX
+#include <windows.h>
+#include <algorithm>
+using std::max;
+using std::min;
+#include <gdiplus.h>
+#include <tlhelp32.h>
+#include <shellapi.h>
+#include <dwmapi.h>
+#include <string>
+using namespace Gdiplus;
+
+static const wchar_t* APP_NAME = L"Erişim";
+static const wchar_t* APP_VER = L"v1.5";
+static const wchar_t* DOMAINS =
+    L"scratch.mit.edu,github.com,github.io,githubusercontent.com,githubassets.com,"
+    L"steampowered.com,steamcommunity.com,steamstatic.com,steamcontent.com,steamserver.net,"
+    L"steamusercontent.com,steam-chat.com,steamgames.com,valvesoftware.com,"
+    L"epicgames.com,epicgames.dev,epicgames.net,epicgamescdn.com,unrealengine.com";
+static const wchar_t* STRATEGY =
+    L" --wf-l3=ipv4 --wf-tcp-out=80,443"
+    L" --payload=tls_client_hello"
+    L" --lua-desync=fake:blob=fake_default_tls:tcp_md5:repeats=1"
+    L" --payload=http_req"
+    L" --lua-desync=fake:blob=fake_default_http:tcp_md5:repeats=1"
+    L" --hostlist-domains=";
+// 2. profil: Rockstar / ROS sunucuları için farklı strateji (ERR_SSL_PROTOCOL_ERROR için)
+// fake (düşük ip_ttl) + multisplit (seqovl). badseq bu lua'da yok, ip_ttl kullanıldı.
+static const wchar_t* PROFILE2 =
+    L" --new"
+    L" --payload=tls_client_hello"
+    L" --lua-desync=fakedsplit:pos=1,midsld:ip_ttl=4:badsum:repeats=2"
+    L" --payload=http_req"
+    L" --lua-desync=fakedsplit:pos=1,host:ip_ttl=4:badsum:repeats=2"
+    L" --hostlist-domains=rockstargames.com,rockstar-games.com,rockstargames.net";
+
+static const int W = 360, H = 436;  // istemci alanı (96 DPI)
+enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_COUNT };
+
+static HWND g_hwnd;
+static HANDLE g_proc = nullptr;
+static bool g_dark = false;
+static int g_dpi = 96;
+static int g_hover = -1, g_press = -1;
+static std::wstring g_err;
+static std::wstring g_custom;  // kullanıcının eklediği siteler, satır satır
+static HWND g_mgr = nullptr;
+static wchar_t g_dir[MAX_PATH];
+static wchar_t g_exe[MAX_PATH];
+static RectF g_btn[BTN_COUNT];
+
+struct Theme {
+    Color bg, text, sub, chip, border, hover, accent, idle, danger;
+};
+static Theme Light() {
+    return {Color(255, 247, 247, 248), Color(255, 17, 24, 39),   Color(255, 107, 114, 128),
+            Color(255, 255, 255, 255), Color(255, 229, 231, 235), Color(255, 236, 238, 241),
+            Color(255, 22, 163, 74),   Color(255, 209, 213, 219), Color(255, 220, 38, 38)};
+}
+static Theme Dark() {
+    return {Color(255, 22, 24, 29),    Color(255, 243, 244, 246), Color(255, 156, 163, 175),
+            Color(255, 34, 37, 44),    Color(255, 46, 50, 58),    Color(255, 40, 44, 51),
+            Color(255, 34, 197, 94),   Color(255, 58, 63, 72),    Color(255, 248, 113, 113)};
+}
+
+static REAL S(REAL v) { return v * g_dpi / 96.0f; }
+static bool Active() { return g_proc != nullptr; }
+
+// ---------- ayarlar ----------
+static const wchar_t* REG_KEY = L"Software\\MehmetKaradeniz\\Erisim";
+static void LoadTheme() {
+    DWORD v = 0, sz = sizeof(v);
+    if (RegGetValueW(HKEY_CURRENT_USER, REG_KEY, L"Dark", RRF_RT_REG_DWORD, nullptr, &v, &sz) ==
+        ERROR_SUCCESS) {
+        g_dark = v != 0;
+        return;
+    }
+    DWORD light = 1;
+    sz = sizeof(light);
+    RegGetValueW(HKEY_CURRENT_USER,
+                 L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &sz);
+    g_dark = light == 0;
+}
+static void LoadCustom() {
+    wchar_t buf[8192];
+    DWORD sz = sizeof(buf);
+    if (RegGetValueW(HKEY_CURRENT_USER, REG_KEY, L"Custom", RRF_RT_REG_SZ, nullptr, buf, &sz) ==
+        ERROR_SUCCESS)
+        g_custom = buf;
+    else
+        g_custom.clear();
+}
+static void SaveCustom() {
+    RegSetKeyValueW(HKEY_CURRENT_USER, REG_KEY, L"Custom", REG_SZ, g_custom.c_str(),
+                    (DWORD)((g_custom.size() + 1) * sizeof(wchar_t)));
+}
+// satır ayrılmış listeyi virgülle birleştir, boşları ve baştaki http(s):// , / kısımlarını temizle
+static std::wstring CustomCsv() {
+    std::wstring out;
+    size_t i = 0;
+    while (i < g_custom.size()) {
+        size_t j = g_custom.find(L'\n', i);
+        if (j == std::wstring::npos) j = g_custom.size();
+        std::wstring d = g_custom.substr(i, j - i);
+        i = j + 1;
+        size_t a = d.find_first_not_of(L" \t\r");
+        if (a == std::wstring::npos) continue;
+        size_t b = d.find_last_not_of(L" \t\r");
+        d = d.substr(a, b - a + 1);
+        // şema ve yol temizle
+        size_t p = d.find(L"://");
+        if (p != std::wstring::npos) d = d.substr(p + 3);
+        size_t sl = d.find(L'/');
+        if (sl != std::wstring::npos) d = d.substr(0, sl);
+        if (d.empty()) continue;
+        if (!out.empty()) out += L',';
+        out += d;
+    }
+    return out;
+}
+
+static void SaveTheme() {
+    DWORD v = g_dark ? 1 : 0;
+    RegSetKeyValueW(HKEY_CURRENT_USER, REG_KEY, L"Dark", REG_DWORD, &v, sizeof(v));
+}
+static void ApplyTitleBar() {
+    BOOL d = g_dark;
+    DwmSetWindowAttribute(g_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &d, sizeof(d));
+}
+
+// ---------- winws2 yönetimi ----------
+static void KillByName(const wchar_t* name) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+        if (_wcsicmp(pe.szExeFile, name) != 0) continue;
+        HANDLE p = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
+        if (!p) continue;
+        TerminateProcess(p, 0);
+        WaitForSingleObject(p, 3000);
+        CloseHandle(p);
+    }
+    CloseHandle(snap);
+}
+
+static void RemoveDriverService() {
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!scm) return;
+    SC_HANDLE svc = OpenServiceW(scm, L"WinDivert", SERVICE_STOP | DELETE);
+    if (svc) {
+        SERVICE_STATUS st;
+        ControlService(svc, SERVICE_CONTROL_STOP, &st);
+        DeleteService(svc);
+        CloseServiceHandle(svc);
+    }
+    CloseServiceHandle(scm);
+}
+
+static void StopBypass() {
+    if (g_proc) {
+        TerminateProcess(g_proc, 0);
+        WaitForSingleObject(g_proc, 3000);
+        CloseHandle(g_proc);
+        g_proc = nullptr;
+    }
+    KillByName(L"winws2.exe");
+    RemoveDriverService();
+}
+
+// ---------- gömülü dosyalar ----------
+struct Embedded { int id; const wchar_t* name; };
+static const Embedded FILES[] = {
+    {101, L"winws2.exe"},      {102, L"cygwin1.dll"},     {103, L"WinDivert.dll"},
+    {104, L"WinDivert64.sys"}, {105, L"lua\\lib.lua"},    {106, L"lua\\antidpi.lua"},
+    {107, L"lua\\auto.lua"},
+};
+static wchar_t g_bin[MAX_PATH];  // dosyaların açıldığı klasör
+
+static bool WriteIfChanged(const std::wstring& path, const void* data, DWORD size) {
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa) && fa.nFileSizeHigh == 0 &&
+        fa.nFileSizeLow == size)
+        return true;
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    DWORD w = 0;
+    BOOL ok = WriteFile(f, data, size, &w, nullptr) && w == size;
+    CloseHandle(f);
+    return ok;
+}
+
+static bool ExtractFiles() {
+    wchar_t base[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH)) return false;
+    std::wstring dir = std::wstring(base) + L"\\Erisim";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    dir += std::wstring(L"\\") + APP_VER;
+    CreateDirectoryW(dir.c_str(), nullptr);
+    CreateDirectoryW((dir + L"\\lua").c_str(), nullptr);
+    for (const Embedded& e : FILES) {
+        HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(e.id), MAKEINTRESOURCEW(10));
+        if (!r) return false;
+        HGLOBAL g = LoadResource(nullptr, r);
+        DWORD size = SizeofResource(nullptr, r);
+        if (!g || !WriteIfChanged(dir + L"\\" + e.name, LockResource(g), size)) return false;
+    }
+    wcscpy(g_bin, dir.c_str());
+    return true;
+}
+
+// Defender istisnasını yalnızca kendi klasörümüz için ekle (bir kez)
+static void AddDefenderExclusion() {
+    DWORD done = 0, sz = sizeof(done);
+    if (RegGetValueW(HKEY_CURRENT_USER, REG_KEY, L"Excluded", RRF_RT_REG_DWORD, nullptr, &done,
+                     &sz) == ERROR_SUCCESS &&
+        done)
+        return;
+    if (!g_bin[0]) return;
+    std::wstring ps = L"powershell -NoProfile -WindowStyle Hidden -Command "
+                      L"\"Add-MpPreference -ExclusionPath '" +
+                      std::wstring(g_bin) + L"'\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    std::wstring cmd = ps;
+    if (CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                       nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 15000);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        DWORD v = 1;
+        RegSetKeyValueW(HKEY_CURRENT_USER, REG_KEY, L"Excluded", REG_DWORD, &v, sizeof(v));
+    }
+}
+
+static void StartBypass() {
+    StopBypass();
+    bool first = !g_bin[0];
+    if (first && !ExtractFiles()) {
+        g_err = L"Dosyalar açılamadı (" + std::to_wstring(GetLastError()) + L")";
+        return;
+    }
+    if (first) AddDefenderExclusion();
+    std::wstring exe = std::wstring(g_bin) + L"\\winws2.exe";
+    std::wstring pre = L"lua/";
+    std::wstring lua = L" --lua-init=@" + pre + L"lib.lua --lua-init=@" + pre +
+                       L"antidpi.lua --lua-init=@" + pre + L"auto.lua";
+    std::wstring domains = DOMAINS;
+    std::wstring extra = CustomCsv();
+    if (!extra.empty()) domains += L"," + extra;
+    std::wstring cmd = L"\"" + exe + L"\"" + lua + STRATEGY + domains + PROFILE2;
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                        g_bin, &si, &pi)) {
+        g_err = L"Başlatılamadı (hata " + std::to_wstring(GetLastError()) + L")";
+        return;
+    }
+    CloseHandle(pi.hThread);
+    g_proc = pi.hProcess;
+    g_err.clear();
+}
+
+// Süreç kendiliğinden kapandıysa durumu güncelle
+static void CheckProcess() {
+    if (!g_proc || WaitForSingleObject(g_proc, 0) != WAIT_OBJECT_0) return;
+    DWORD code = 0;
+    GetExitCodeProcess(g_proc, &code);
+    CloseHandle(g_proc);
+    g_proc = nullptr;
+    RemoveDriverService();
+    g_err = L"winws2 beklenmedik şekilde kapandı (kod " + std::to_wstring(code) + L")";
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+
+static void Share() {
+    std::wstring arg = L"/select,\"" + std::wstring(g_exe) + L"\"";
+    ShellExecuteW(g_hwnd, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
+// ---------- çizim ----------
+static void RoundPath(GraphicsPath& p, RectF r, REAL rad) {
+    REAL d = rad * 2;
+    p.AddArc(r.X, r.Y, d, d, 180, 90);
+    p.AddArc(r.X + r.Width - d, r.Y, d, d, 270, 90);
+    p.AddArc(r.X + r.Width - d, r.Y + r.Height - d, d, d, 0, 90);
+    p.AddArc(r.X, r.Y + r.Height - d, d, d, 90, 90);
+    p.CloseFigure();
+}
+
+static void FillRound(Graphics& g, RectF r, REAL rad, Color fill, const Color* border = nullptr) {
+    GraphicsPath p;
+    RoundPath(p, r, rad);
+    SolidBrush b(fill);
+    g.FillPath(&b, &p);
+    if (border) {
+        Pen pen(*border, S(1));
+        g.DrawPath(&pen, &p);
+    }
+}
+
+static void Text(Graphics& g, const wchar_t* s, RectF r, REAL size, int style, Color c,
+                 StringAlignment h = StringAlignmentCenter, const wchar_t* face = L"Segoe UI") {
+    Font f(face, S(size), style, UnitPixel);
+    StringFormat sf;
+    sf.SetAlignment(h);
+    sf.SetLineAlignment(StringAlignmentCenter);
+    sf.SetFormatFlags(StringFormatFlagsNoWrap);
+    SolidBrush b(c);
+    g.DrawString(s, -1, &f, r, &sf, &b);
+}
+
+static void Icon(Graphics& g, const wchar_t* glyph, RectF r, REAL size, Color c) {
+    Text(g, glyph, r, size, FontStyleRegular, c, StringAlignmentCenter, L"Segoe MDL2 Assets");
+}
+
+static void Chip(Graphics& g, const Theme& t, REAL cx, REAL y, const wchar_t* label) {
+    Font f(L"Segoe UI", S(13), FontStyleRegular, UnitPixel);
+    RectF m;
+    g.MeasureString(label, -1, &f, PointF(0, 0), &m);
+    REAL w = m.Width + S(30), h = S(28);
+    RectF r(cx - w / 2, y, w, h);
+    FillRound(g, r, h / 2, t.chip, &t.border);
+    SolidBrush dot(Active() ? t.accent : t.idle);
+    g.FillEllipse(&dot, r.X + S(12), y + h / 2 - S(3.5f), S(7), S(7));
+    Text(g, label, RectF(r.X + S(22), y, w - S(26), h), 13, FontStyleRegular, t.text,
+         StringAlignmentNear);
+}
+
+static void Paint(HDC hdc) {
+    RECT rc;
+    GetClientRect(g_hwnd, &rc);
+    int cw = rc.right, ch = rc.bottom;
+    Bitmap bmp(cw, ch, PixelFormat32bppARGB);
+    Graphics g(&bmp);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+    g.SetPixelOffsetMode(PixelOffsetModeHalf);
+
+    Theme t = g_dark ? Dark() : Light();
+    SolidBrush bg(t.bg);
+    g.FillRectangle(&bg, 0, 0, cw, ch);
+    const REAL Wd = S(W);
+
+    // Başlık: ad + sürüm
+    Font titleF(L"Segoe UI Semibold", S(19), FontStyleRegular, UnitPixel);
+    RectF tm;
+    g.MeasureString(APP_NAME, -1, &titleF, PointF(0, 0), &tm);
+    Text(g, APP_NAME, RectF(S(20), S(12), tm.Width + S(4), S(36)), 19, FontStyleRegular, t.text,
+         StringAlignmentNear, L"Segoe UI Semibold");
+    Text(g, APP_VER, RectF(S(20) + tm.Width + S(2), S(15), S(60), S(36)), 12, FontStyleRegular,
+         t.sub, StringAlignmentNear);
+
+    // Başlık düğmeleri: paylaş, gece/gündüz
+    g_btn[BTN_THEME] = RectF(Wd - S(20 + 36), S(12), S(36), S(36));
+    g_btn[BTN_SHARE] = RectF(Wd - S(20 + 36 + 6 + 36), S(12), S(36), S(36));
+    g_btn[BTN_SITES] = RectF(Wd - S(20 + 36 + 6 + 36 + 6 + 36), S(12), S(36), S(36));
+    for (int i : {BTN_SITES, BTN_SHARE, BTN_THEME}) {
+        if (g_hover == i) FillRound(g, g_btn[i], S(10), t.hover);
+    }
+    Icon(g, L"", g_btn[BTN_SITES], 15, t.text);  // artı: site ekle
+    Icon(g, L"", g_btn[BTN_SHARE], 15, t.text);
+    Icon(g, g_dark ? L"" : L"", g_btn[BTN_THEME], 15, t.text);
+
+    // Durum dairesi
+    REAL cx = Wd / 2, cy = S(150), r = S(56);
+    g_btn[BTN_CIRCLE] = RectF(cx - r, cy - r, r * 2, r * 2);
+    if (Active()) {
+        SolidBrush halo(Color(g_dark ? 40 : 34, t.accent.GetR(), t.accent.GetG(), t.accent.GetB()));
+        REAL hr = r + S(16);
+        g.FillEllipse(&halo, cx - hr, cy - hr, hr * 2, hr * 2);
+    }
+    Color circ = Active() ? t.accent : t.idle;
+    if (g_hover == BTN_CIRCLE) {
+        circ = Color(255, (BYTE)min(255, circ.GetR() + 14), (BYTE)min(255, circ.GetG() + 14),
+                     (BYTE)min(255, circ.GetB() + 14));
+    }
+    SolidBrush cb(circ);
+    g.FillEllipse(&cb, g_btn[BTN_CIRCLE]);
+    Icon(g, L"", g_btn[BTN_CIRCLE], 40, Color(255, 255, 255, 255));
+
+    // Durum metni
+    Text(g, Active() ? L"Açık" : L"Kapalı", RectF(0, S(212), Wd, S(36)), 22, FontStyleRegular,
+         t.text, StringAlignmentCenter, L"Segoe UI Semibold");
+    const wchar_t* sub = Active() ? L"Seçili sitelere erişim açık"
+                                  : L"Başlatmak için düğmeye bas";
+    Color subC = t.sub;
+    if (!g_err.empty()) {
+        sub = g_err.c_str();
+        subC = t.danger;
+    }
+    Text(g, sub, RectF(S(12), S(246), Wd - S(24), S(24)), 13, FontStyleRegular, subC);
+
+    // Site çipleri
+    {
+        const wchar_t* names[] = {L"Scratch", L"GitHub", L"Steam", L"Epic"};
+        Font cf(L"Segoe UI", S(13), FontStyleRegular, UnitPixel);
+        REAL ws[4], total = 0, gap = S(6);
+        for (int i = 0; i < 4; i++) {
+            RectF m;
+            g.MeasureString(names[i], -1, &cf, PointF(0, 0), &m);
+            ws[i] = m.Width + S(30);
+            total += ws[i] + (i ? gap : 0);
+        }
+        REAL x = cx - total / 2;
+        for (int i = 0; i < 4; i++) {
+            Chip(g, t, x + ws[i] / 2, S(286), names[i]);
+            x += ws[i] + gap;
+        }
+    }
+
+    // Ana düğme
+    g_btn[BTN_MAIN] = RectF(S(40), S(340), Wd - S(80), S(48));
+    if (Active()) {
+        Color f = g_hover == BTN_MAIN ? t.hover : t.chip;
+        FillRound(g, g_btn[BTN_MAIN], S(12), f, &t.border);
+        Text(g, L"Durdur", g_btn[BTN_MAIN], 15, FontStyleRegular, t.danger, StringAlignmentCenter,
+             L"Segoe UI Semibold");
+    } else {
+        Color a = t.accent;
+        if (g_hover == BTN_MAIN)
+            a = Color(255, (BYTE)max(0, a.GetR() - 18), (BYTE)max(0, a.GetG() - 18),
+                      (BYTE)max(0, a.GetB() - 18));
+        FillRound(g, g_btn[BTN_MAIN], S(12), a);
+        Text(g, L"Başlat", g_btn[BTN_MAIN], 15, FontStyleRegular, Color(255, 255, 255, 255),
+             StringAlignmentCenter, L"Segoe UI Semibold");
+    }
+
+    // Alt bilgi
+    Text(g, L"Mehmet Karadeniz, 2026-2027", RectF(0, S(400), Wd, S(24)), 11, FontStyleRegular,
+         t.sub);
+
+    Graphics out(hdc);
+    out.DrawImage(&bmp, 0, 0);
+}
+
+// ---------- site yönetim penceresi ----------
+enum { ID_EDIT = 2001, ID_ADD, ID_LIST, ID_DEL, ID_OK };
+static HFONT g_uiFont = nullptr;
+
+static void ListFromCustom(HWND list) {
+    SendMessageW(list, LB_RESETCONTENT, 0, 0);
+    size_t i = 0;
+    while (i < g_custom.size()) {
+        size_t j = g_custom.find(L'\n', i);
+        if (j == std::wstring::npos) j = g_custom.size();
+        std::wstring d = g_custom.substr(i, j - i);
+        i = j + 1;
+        if (!d.empty()) SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)d.c_str());
+    }
+}
+
+static void CustomFromList(HWND list) {
+    g_custom.clear();
+    int n = (int)SendMessageW(list, LB_GETCOUNT, 0, 0);
+    for (int k = 0; k < n; k++) {
+        wchar_t buf[512];
+        SendMessageW(list, LB_GETTEXT, k, (LPARAM)buf);
+        if (!g_custom.empty()) g_custom += L'\n';
+        g_custom += buf;
+    }
+}
+
+static void MgrAdd(HWND h) {
+    wchar_t buf[512];
+    HWND ed = GetDlgItem(h, ID_EDIT);
+    int len = GetWindowTextW(ed, buf, 512);
+    if (len <= 0) return;
+    HWND list = GetDlgItem(h, ID_LIST);
+    SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)buf);
+    SetWindowTextW(ed, L"");
+    SetFocus(ed);
+}
+
+static LRESULT CALLBACK MgrProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+        case WM_COMMAND: {
+            int id = LOWORD(wp);
+            if (id == ID_ADD) {
+                MgrAdd(h);
+            } else if (id == ID_DEL) {
+                HWND list = GetDlgItem(h, ID_LIST);
+                int sel = (int)SendMessageW(list, LB_GETCURSEL, 0, 0);
+                if (sel != LB_ERR) SendMessageW(list, LB_DELETESTRING, sel, 0);
+            } else if (id == ID_OK) {
+                HWND list = GetDlgItem(h, ID_LIST);
+                CustomFromList(list);
+                SaveCustom();
+                bool wasActive = Active();
+                if (wasActive) StartBypass();  // yeni listeyle yeniden başlat
+                InvalidateRect(g_hwnd, nullptr, FALSE);
+                DestroyWindow(h);
+            } else if (id == ID_EDIT && HIWORD(wp) == EN_SETFOCUS) {
+                // noop
+            }
+            return 0;
+        }
+        case WM_CLOSE:
+            DestroyWindow(h);
+            return 0;
+        case WM_DESTROY:
+            g_mgr = nullptr;
+            EnableWindow(g_hwnd, TRUE);
+            SetForegroundWindow(g_hwnd);
+            return 0;
+    }
+    return DefWindowProcW(h, m, wp, lp);
+}
+
+static void MakeCtl(HWND parent, const wchar_t* cls, const wchar_t* txt, DWORD style, int x, int y,
+                    int w, int ht, int id) {
+    HWND c = CreateWindowExW(cls == std::wstring(L"EDIT") || cls == std::wstring(L"LISTBOX")
+                                 ? WS_EX_CLIENTEDGE
+                                 : 0,
+                             cls, txt, WS_CHILD | WS_VISIBLE | style, x, y, w, ht, parent,
+                             (HMENU)(INT_PTR)id, (HINSTANCE)GetWindowLongPtrW(parent, GWLP_HINSTANCE),
+                             nullptr);
+    SendMessageW(c, WM_SETFONT, (WPARAM)g_uiFont, TRUE);
+}
+
+static void OpenManager() {
+    if (g_mgr) {
+        SetForegroundWindow(g_mgr);
+        return;
+    }
+    HINSTANCE hi = (HINSTANCE)GetWindowLongPtrW(g_hwnd, GWLP_HINSTANCE);
+    static bool reg = false;
+    if (!reg) {
+        WNDCLASSEXW wc{sizeof(wc)};
+        wc.lpfnWndProc = MgrProc;
+        wc.hInstance = hi;
+        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+        wc.lpszClassName = L"ErisimMgr";
+        wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1));
+        RegisterClassExW(&wc);
+        reg = true;
+    }
+    if (!g_uiFont) {
+        g_uiFont = CreateFontW(-(int)S(15), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                               CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    }
+    int ww = (int)S(400), wh = (int)S(440);
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
+    RECT r{0, 0, ww, wh};
+    AdjustWindowRectExForDpi(&r, style, FALSE, 0, g_dpi);
+    RECT pr;
+    GetWindowRect(g_hwnd, &pr);
+    HWND h = CreateWindowExW(0, L"ErisimMgr", L"Site Ekle", style, pr.left + (int)S(20),
+                             pr.top + (int)S(20), r.right - r.left, r.bottom - r.top, g_hwnd,
+                             nullptr, hi, nullptr);
+    g_mgr = h;
+    BOOL d = g_dark;
+    DwmSetWindowAttribute(h, 20, &d, sizeof(d));
+
+    int pad = (int)S(16), cw = ww - pad * 2;
+    MakeCtl(h, L"STATIC", L"Eklemek istediğin sitenin adresini yaz, Ekle'ye bas.", WS_VISIBLE,
+            pad, (int)S(12), cw, (int)S(40), -1);
+    MakeCtl(h, L"EDIT", L"", ES_AUTOHSCROLL, pad, (int)S(56), cw - (int)S(86), (int)S(30), ID_EDIT);
+    MakeCtl(h, L"BUTTON", L"Ekle", BS_PUSHBUTTON, pad + cw - (int)S(78), (int)S(55), (int)S(78),
+            (int)S(32), ID_ADD);
+    MakeCtl(h, L"STATIC", L"Eklenen siteler:", WS_VISIBLE, pad, (int)S(98), cw, (int)S(20), -1);
+    MakeCtl(h, L"LISTBOX", L"", LBS_NOTIFY | WS_VSCROLL, pad, (int)S(120), cw, (int)S(220), ID_LIST);
+    MakeCtl(h, L"BUTTON", L"Seçiliyi Sil", BS_PUSHBUTTON, pad, (int)S(350), (int)S(130), (int)S(34),
+            ID_DEL);
+    MakeCtl(h, L"BUTTON", L"Kaydet ve Uygula", BS_DEFPUSHBUTTON, pad + cw - (int)S(170), (int)S(350),
+            (int)S(170), (int)S(34), ID_OK);
+
+    ListFromCustom(GetDlgItem(h, ID_LIST));
+    EnableWindow(g_hwnd, FALSE);
+    ShowWindow(h, SW_SHOW);
+    SetFocus(GetDlgItem(h, ID_EDIT));
+}
+
+// ---------- pencere ----------
+static int HitTest(LPARAM lp) {
+    REAL x = (REAL)(short)LOWORD(lp), y = (REAL)(short)HIWORD(lp);
+    for (int i = 0; i < BTN_COUNT; i++) {
+        if (g_btn[i].Contains(x, y)) return i;
+    }
+    return -1;
+}
+
+static void Toggle() {
+    if (Active()) {
+        StopBypass();
+        g_err.clear();
+    } else {
+        SetCursor(LoadCursor(nullptr, IDC_WAIT));
+        StartBypass();
+    }
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+
+static void Click(int id) {
+    switch (id) {
+        case BTN_MAIN:
+        case BTN_CIRCLE:
+            Toggle();
+            break;
+        case BTN_THEME:
+            g_dark = !g_dark;
+            SaveTheme();
+            ApplyTitleBar();
+            InvalidateRect(g_hwnd, nullptr, FALSE);
+            break;
+        case BTN_SHARE:
+            Share();
+            break;
+        case BTN_SITES:
+            OpenManager();
+            break;
+    }
+}
+
+static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+        case WM_CREATE:
+            g_hwnd = h;
+            ApplyTitleBar();
+            SetTimer(h, 1, 700, nullptr);
+            return 0;
+        case WM_TIMER:
+            CheckProcess();
+            return 0;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC dc = BeginPaint(h, &ps);
+            Paint(dc);
+            EndPaint(h, &ps);
+            return 0;
+        }
+        case WM_MOUSEMOVE: {
+            int hv = HitTest(lp);
+            if (hv != g_hover) {
+                g_hover = hv;
+                InvalidateRect(h, nullptr, FALSE);
+            }
+            TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, h, 0};
+            TrackMouseEvent(&tme);
+            return 0;
+        }
+        case WM_MOUSELEAVE:
+            g_hover = -1;
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        case WM_SETCURSOR:
+            if (LOWORD(lp) == HTCLIENT && g_hover >= 0) {
+                SetCursor(LoadCursor(nullptr, IDC_HAND));
+                return TRUE;
+            }
+            break;
+        case WM_LBUTTONDOWN:
+            g_press = HitTest(lp);
+            SetCapture(h);
+            return 0;
+        case WM_LBUTTONUP: {
+            ReleaseCapture();
+            int id = HitTest(lp);
+            if (id >= 0 && id == g_press) Click(id);
+            g_press = -1;
+            return 0;
+        }
+        case WM_KEYDOWN:
+            if (wp == VK_SPACE || wp == VK_RETURN) Toggle();
+            return 0;
+        case WM_DPICHANGED: {
+            g_dpi = HIWORD(wp);
+            RECT* r = (RECT*)lp;
+            SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
+        case WM_QUERYENDSESSION:
+            return TRUE;
+        case WM_ENDSESSION:
+            if (wp) StopBypass();
+            return 0;
+        case WM_CLOSE:
+            StopBypass();
+            DestroyWindow(h);
+            return 0;
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(h, m, wp, lp);
+}
+
+int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
+    HANDLE mtx = CreateMutexW(nullptr, TRUE, L"MehmetKaradeniz.Erisim");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        HWND other = FindWindowW(L"ErisimWnd", nullptr);
+        if (other) {
+            ShowWindow(other, SW_RESTORE);
+            SetForegroundWindow(other);
+        }
+        return 0;
+    }
+
+    GetModuleFileNameW(nullptr, g_exe, MAX_PATH);
+    wcscpy(g_dir, g_exe);
+    if (wchar_t* s = wcsrchr(g_dir, L'\\')) *s = 0;
+    SetCurrentDirectoryW(g_dir);
+
+    GdiplusStartupInput gsi;
+    ULONG_PTR tok;
+    GdiplusStartup(&tok, &gsi, nullptr);
+    LoadTheme();
+    LoadCustom();
+
+    // Önceki oturumdan kalanları temizle
+    KillByName(L"winws2.exe");
+    RemoveDriverService();
+
+    WNDCLASSEXW wc{sizeof(wc)};
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = hi;
+    wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1));
+    wc.hIconSm = wc.hIcon;
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.lpszClassName = L"ErisimWnd";
+    RegisterClassExW(&wc);
+
+    g_dpi = GetDpiForSystem();
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    RECT r{0, 0, (LONG)S(W), (LONG)S(H)};
+    AdjustWindowRectExForDpi(&r, style, FALSE, 0, g_dpi);
+    int ww = r.right - r.left, wh = r.bottom - r.top;
+    RECT wa;
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    HWND h = CreateWindowExW(0, wc.lpszClassName, APP_NAME, style,
+                             wa.left + (wa.right - wa.left - ww) / 2,
+                             wa.top + (wa.bottom - wa.top - wh) / 2, ww, wh, nullptr, nullptr, hi,
+                             nullptr);
+    ShowWindow(h, show);
+    UpdateWindow(h);
+
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    GdiplusShutdown(tok);
+    if (mtx) CloseHandle(mtx);
+    return 0;
+}

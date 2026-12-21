@@ -12,10 +12,11 @@ using std::min;
 #include <shellapi.h>
 #include <dwmapi.h>
 #include <string>
+#include "limiter.h"
 using namespace Gdiplus;
 
 static const wchar_t* APP_NAME = L"Erişim";
-static const wchar_t* APP_VER = L"v1.5";
+static const wchar_t* APP_VER = L"v1.6";
 static const wchar_t* DOMAINS =
     L"scratch.mit.edu,github.com,github.io,githubusercontent.com,githubassets.com,"
     L"steampowered.com,steamcommunity.com,steamstatic.com,steamcontent.com,steamserver.net,"
@@ -38,7 +39,7 @@ static const wchar_t* PROFILE2 =
     L" --lua-desync=fakedsplit:pos=1,host:ip_ttl=4:badsum:repeats=2"
     L" --hostlist-domains=rockstargames.com,rockstar-games.com,rockstargames.net";
 
-static const int W = 360, H = 436;  // istemci alanı (96 DPI)
+static const int W = 360, H = 484;  // istemci alanı (96 DPI)
 enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_COUNT };
 
 static HWND g_hwnd;
@@ -50,8 +51,16 @@ static std::wstring g_err;
 static std::wstring g_custom;  // kullanıcının eklediği siteler, satır satır
 static HWND g_mgr = nullptr;
 static wchar_t g_dir[MAX_PATH];
+static wchar_t g_bin[MAX_PATH];  // dosyaların açıldığı klasör
 static wchar_t g_exe[MAX_PATH];
 static RectF g_btn[BTN_COUNT];
+static HWND g_limEdit = nullptr;
+static HFONT g_limFont = nullptr;
+static std::wstring g_limText;  // kutudaki geçerli son değer, boş = sınırsız
+static double g_limit = 0;      // MB/sn, 0 = sınırsız
+static bool g_limBad = false;   // kutuda geçersiz değer var
+static std::wstring g_limErr;
+static const double LIMIT_MIN = 0.1, LIMIT_MAX = 1000;
 
 struct Theme {
     Color bg, text, sub, chip, border, hover, accent, idle, danger;
@@ -124,6 +133,32 @@ static std::wstring CustomCsv() {
     return out;
 }
 
+// "2", "2,5" veya "2.5" kabul eder. Boş ve 0 sınırsız demektir.
+static bool ParseLimit(std::wstring s, double& out) {
+    size_t a = s.find_first_not_of(L" \t");
+    if (a == std::wstring::npos) {
+        out = 0;
+        return true;
+    }
+    s = s.substr(a, s.find_last_not_of(L" \t") - a + 1);
+    if (s.find_first_not_of(L"0123456789.,") != std::wstring::npos) return false;
+    std::replace(s.begin(), s.end(), L',', L'.');
+    wchar_t* end = nullptr;
+    double v = wcstod(s.c_str(), &end);
+    if (end == s.c_str() || *end) return false;
+    if (v != 0 && (v < LIMIT_MIN || v > LIMIT_MAX)) return false;
+    out = v;
+    return true;
+}
+static void LoadLimit() {
+    wchar_t buf[32];
+    DWORD sz = sizeof(buf);
+    if (RegGetValueW(HKEY_CURRENT_USER, REG_KEY, L"Limit", RRF_RT_REG_SZ, nullptr, buf, &sz) ==
+            ERROR_SUCCESS &&
+        ParseLimit(buf, g_limit))
+        g_limText = buf;
+}
+
 static void SaveTheme() {
     DWORD v = g_dark ? 1 : 0;
     RegSetKeyValueW(HKEY_CURRENT_USER, REG_KEY, L"Dark", REG_DWORD, &v, sizeof(v));
@@ -163,7 +198,15 @@ static void RemoveDriverService() {
     CloseServiceHandle(scm);
 }
 
+// Sınır yalnızca araç açıkken geçerlidir.
+static void ApplyLimit() {
+    DWORD e = limiter::Apply(g_bin, Active() ? g_limit : 0);
+    g_limErr = e ? L"Hız sınırı uygulanamadı (hata " + std::to_wstring(e) + L")" : L"";
+}
+
 static void StopBypass() {
+    limiter::Stop();  // sürücü kaldırılmadan önce kapanmalı
+    g_limErr.clear();
     if (g_proc) {
         TerminateProcess(g_proc, 0);
         WaitForSingleObject(g_proc, 3000);
@@ -181,7 +224,6 @@ static const Embedded FILES[] = {
     {104, L"WinDivert64.sys"}, {105, L"lua\\lib.lua"},    {106, L"lua\\antidpi.lua"},
     {107, L"lua\\auto.lua"},
 };
-static wchar_t g_bin[MAX_PATH];  // dosyaların açıldığı klasör
 
 static bool WriteIfChanged(const std::wstring& path, const void* data, DWORD size) {
     WIN32_FILE_ATTRIBUTE_DATA fa;
@@ -268,6 +310,7 @@ static void StartBypass() {
     CloseHandle(pi.hThread);
     g_proc = pi.hProcess;
     g_err.clear();
+    ApplyLimit();
 }
 
 // Süreç kendiliğinden kapandıysa durumu güncelle
@@ -277,6 +320,8 @@ static void CheckProcess() {
     GetExitCodeProcess(g_proc, &code);
     CloseHandle(g_proc);
     g_proc = nullptr;
+    limiter::Stop();
+    g_limErr.clear();
     RemoveDriverService();
     g_err = L"winws2 beklenmedik şekilde kapandı (kod " + std::to_wstring(code) + L")";
     InvalidateRect(g_hwnd, nullptr, FALSE);
@@ -393,7 +438,16 @@ static void Paint(HDC hdc) {
          t.text, StringAlignmentCenter, L"Segoe UI Semibold");
     const wchar_t* sub = Active() ? L"Seçili sitelere erişim açık"
                                   : L"Başlatmak için düğmeye bas";
+    std::wstring limited;
+    if (Active() && g_limit > 0) {
+        limited = L"Erişim açık, hız en fazla " + g_limText + L" MB/sn";
+        sub = limited.c_str();
+    }
     Color subC = t.sub;
+    if (!g_limErr.empty()) {
+        sub = g_limErr.c_str();
+        subC = t.danger;
+    }
     if (!g_err.empty()) {
         sub = g_err.c_str();
         subC = t.danger;
@@ -418,8 +472,16 @@ static void Paint(HDC hdc) {
         }
     }
 
+    // Hız sınırı satırı (yazı kutusu bu çerçevenin içinde ayrı bir denetimdir)
+    Text(g, L"Hız sınırı", RectF(S(40), S(332), S(76), S(36)), 14, FontStyleRegular, t.text,
+         StringAlignmentNear);
+    FillRound(g, RectF(S(118), S(334), S(72), S(32)), S(8), t.chip, g_limBad ? &t.danger : &t.border);
+    Text(g, g_limBad ? L"0,1 - 1000 arası yaz" : g_limit > 0 ? L"MB/sn" : L"MB/sn (sınırsız)",
+         RectF(S(196), S(332), S(156), S(36)), 13, FontStyleRegular, g_limBad ? t.danger : t.sub,
+         StringAlignmentNear);
+
     // Ana düğme
-    g_btn[BTN_MAIN] = RectF(S(40), S(340), Wd - S(80), S(48));
+    g_btn[BTN_MAIN] = RectF(S(40), S(388), Wd - S(80), S(48));
     if (Active()) {
         Color f = g_hover == BTN_MAIN ? t.hover : t.chip;
         FillRound(g, g_btn[BTN_MAIN], S(12), f, &t.border);
@@ -436,7 +498,7 @@ static void Paint(HDC hdc) {
     }
 
     // Alt bilgi
-    Text(g, L"Mehmet Karadeniz, 2026-2027", RectF(0, S(400), Wd, S(24)), 11, FontStyleRegular,
+    Text(g, L"Mehmet Karadeniz, 2026-2027", RectF(0, S(448), Wd, S(24)), 11, FontStyleRegular,
          t.sub);
 
     Graphics out(hdc);
@@ -581,6 +643,56 @@ static void OpenManager() {
     SetFocus(GetDlgItem(h, ID_EDIT));
 }
 
+// ---------- hız sınırı kutusu ----------
+enum { ID_LIMIT = 2101, TIMER_LIMIT = 2 };
+static WNDPROC g_limOldProc = nullptr;
+
+static void CommitLimit() {
+    KillTimer(g_hwnd, TIMER_LIMIT);
+    wchar_t buf[32];
+    GetWindowTextW(g_limEdit, buf, 32);
+    double v = 0;
+    g_limBad = !ParseLimit(buf, v);
+    if (!g_limBad && (g_limText != buf || !g_limErr.empty())) {
+        g_limText = buf;
+        g_limit = v;
+        RegSetKeyValueW(HKEY_CURRENT_USER, REG_KEY, L"Limit", REG_SZ, buf,
+                        (DWORD)((wcslen(buf) + 1) * sizeof(wchar_t)));
+        ApplyLimit();
+    }
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+
+static LRESULT CALLBACK LimitProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if (m == WM_CHAR) {
+        if (wp == VK_RETURN || wp == VK_ESCAPE) {
+            SetFocus(g_hwnd);  // odak çıkınca değer uygulanır
+            return 0;
+        }
+        if (wp >= 32 && !wcschr(L"0123456789,.", (wchar_t)wp)) return 0;
+    }
+    return CallWindowProcW(g_limOldProc, h, m, wp, lp);
+}
+
+static void LayoutLimit() {
+    HFONT old = g_limFont;
+    g_limFont = CreateFontW(-(int)S(15), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                            CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    SendMessageW(g_limEdit, WM_SETFONT, (WPARAM)g_limFont, TRUE);
+    if (old) DeleteObject(old);
+    MoveWindow(g_limEdit, (int)S(124), (int)S(340), (int)S(60), (int)S(21), TRUE);
+}
+
+static void CreateLimit(HWND parent) {
+    g_limEdit = CreateWindowExW(0, L"EDIT", g_limText.c_str(),
+                                WS_CHILD | WS_VISIBLE | ES_CENTER | ES_AUTOHSCROLL, 0, 0, 0, 0,
+                                parent, (HMENU)(INT_PTR)ID_LIMIT,
+                                (HINSTANCE)GetWindowLongPtrW(parent, GWLP_HINSTANCE), nullptr);
+    SendMessageW(g_limEdit, EM_LIMITTEXT, 6, 0);
+    g_limOldProc = (WNDPROC)SetWindowLongPtrW(g_limEdit, GWLP_WNDPROC, (LONG_PTR)LimitProc);
+    LayoutLimit();
+}
+
 // ---------- pencere ----------
 static int HitTest(LPARAM lp) {
     REAL x = (REAL)(short)LOWORD(lp), y = (REAL)(short)HIWORD(lp);
@@ -612,6 +724,7 @@ static void Click(int id) {
             SaveTheme();
             ApplyTitleBar();
             InvalidateRect(g_hwnd, nullptr, FALSE);
+            InvalidateRect(g_limEdit, nullptr, TRUE);
             break;
         case BTN_SHARE:
             Share();
@@ -628,8 +741,28 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             g_hwnd = h;
             ApplyTitleBar();
             SetTimer(h, 1, 700, nullptr);
+            CreateLimit(h);
             return 0;
+        case WM_COMMAND:
+            if (LOWORD(wp) == ID_LIMIT && g_limEdit) {
+                if (HIWORD(wp) == EN_CHANGE) SetTimer(h, TIMER_LIMIT, 700, nullptr);
+                if (HIWORD(wp) == EN_KILLFOCUS) CommitLimit();
+            }
+            return 0;
+        case WM_CTLCOLOREDIT: {
+            static HBRUSH br = nullptr;
+            Theme t = g_dark ? Dark() : Light();
+            if (br) DeleteObject(br);
+            br = CreateSolidBrush(t.chip.ToCOLORREF());
+            SetTextColor((HDC)wp, t.text.ToCOLORREF());
+            SetBkColor((HDC)wp, t.chip.ToCOLORREF());
+            return (LRESULT)br;
+        }
         case WM_TIMER:
+            if (wp == TIMER_LIMIT) {
+                CommitLimit();
+                return 0;
+            }
             CheckProcess();
             return 0;
         case WM_ERASEBKGND:
@@ -656,12 +789,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             InvalidateRect(h, nullptr, FALSE);
             return 0;
         case WM_SETCURSOR:
-            if (LOWORD(lp) == HTCLIENT && g_hover >= 0) {
+            if ((HWND)wp == h && LOWORD(lp) == HTCLIENT && g_hover >= 0) {
                 SetCursor(LoadCursor(nullptr, IDC_HAND));
                 return TRUE;
             }
             break;
         case WM_LBUTTONDOWN:
+            SetFocus(h);
             g_press = HitTest(lp);
             SetCapture(h);
             return 0;
@@ -680,6 +814,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             RECT* r = (RECT*)lp;
             SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
                          SWP_NOZORDER | SWP_NOACTIVATE);
+            LayoutLimit();
             InvalidateRect(h, nullptr, FALSE);
             return 0;
         }
@@ -689,6 +824,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             if (wp) StopBypass();
             return 0;
         case WM_CLOSE:
+            CommitLimit();
             StopBypass();
             DestroyWindow(h);
             return 0;
@@ -720,6 +856,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     GdiplusStartup(&tok, &gsi, nullptr);
     LoadTheme();
     LoadCustom();
+    LoadLimit();
 
     // Önceki oturumdan kalanları temizle
     KillByName(L"winws2.exe");
@@ -735,7 +872,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     RegisterClassExW(&wc);
 
     g_dpi = GetDpiForSystem();
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     RECT r{0, 0, (LONG)S(W), (LONG)S(H)};
     AdjustWindowRectExForDpi(&r, style, FALSE, 0, g_dpi);
     int ww = r.right - r.left, wh = r.bottom - r.top;

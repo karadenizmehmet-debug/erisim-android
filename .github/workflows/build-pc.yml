@@ -43,4 +43,4 @@ jobs:
           tag_name: pc-latest
           name: Erisim PC son surum
           files: pc/Erisim.exe
-          body: "Erisim Windows EXE (v1.5). Erisim.exe indir, yonetici olarak calistir."
+          body: "Erisim Windows EXE (v1.6: hiz siniri). Erisim.exe indir, yonetici olarak calistir."

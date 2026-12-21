@@ -13,11 +13,12 @@ using std::min;
 #include <dwmapi.h>
 #include <string>
 #include "bookmarks.h"
+#include "clock.h"
 #include "limiter.h"
 using namespace Gdiplus;
 
 static const wchar_t* APP_NAME = L"Erişim";
-static const wchar_t* APP_VER = L"v1.8";
+static const wchar_t* APP_VER = L"v1.9";
 static const wchar_t* DOMAINS =
     L"scratch.mit.edu,github.com,github.io,githubusercontent.com,githubassets.com,"
     L"steampowered.com,steamcommunity.com,steamstatic.com,steamcontent.com,steamserver.net,"
@@ -40,8 +41,8 @@ static const wchar_t* PROFILE2 =
     L" --lua-desync=fakedsplit:pos=1,host:ip_ttl=4:badsum:repeats=2"
     L" --hostlist-domains=rockstargames.com,rockstar-games.com,rockstargames.net";
 
-static const int W = 360, H = 534;  // istemci alanı (96 DPI)
-enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_APPS, BTN_BACK, BTN_ADDAPPS, BTN_COUNT };
+static const int W = 360, H = 582;  // istemci alanı (96 DPI)
+enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_APPS, BTN_BACK, BTN_ADDAPPS, BTN_CLOCK, BTN_COUNT };
 
 // 32 bit sürümde (Windows 7) winws2 yoktur, yalnızca internet uygulamaları bölümü çalışır.
 #ifdef _WIN64
@@ -427,11 +428,25 @@ static void Chip(Graphics& g, const Theme& t, REAL cx, REAL y, const wchar_t* la
 }
 
 static void Footer(Graphics& g, const Theme& t, REAL Wd) {
-    Text(g, L"Mehmet Karadeniz, 2026-2027", RectF(0, S(500), Wd, S(24)), 11, FontStyleRegular,
+    g_btn[BTN_CLOCK] = RectF(S(40), S(494), Wd - S(80), S(40));
+    FillRound(g, g_btn[BTN_CLOCK], S(12), g_hover == BTN_CLOCK ? t.hover : t.chip, &t.border);
+    Text(g, L"Saati düzelt", g_btn[BTN_CLOCK], 14, FontStyleRegular, t.text);
+    Text(g, L"Mehmet Karadeniz, 2026-2027", RectF(0, S(546), Wd, S(24)), 11, FontStyleRegular,
          t.sub);
 }
 
 // ---------- internet uygulamaları bölümü ----------
+static Image* LoadPng(const void* data, int size) {
+    HGLOBAL m = GlobalAlloc(GMEM_MOVEABLE, size);
+    if (!m) return nullptr;
+    memcpy(GlobalLock(m), data, size);
+    GlobalUnlock(m);
+    IStream* st = nullptr;
+    if (CreateStreamOnHGlobal(m, TRUE, &st) != S_OK) return nullptr;
+    Image* img = Image::FromStream(st);
+    st->Release();  // Image kendi başvurusunu tutar
+    return img;
+}
 static void PaintApps(Graphics& g, const Theme& t, REAL Wd) {
     REAL x = S(20);
     if (HAS_BYPASS) {
@@ -444,16 +459,18 @@ static void PaintApps(Graphics& g, const Theme& t, REAL Wd) {
          StringAlignmentNear, L"Segoe UI Semibold");
     Text(g, L"Chrome'un sık kullanılanlar çubuğuna eklenir",
          RectF(S(20), S(92), Wd - S(30), S(22)), 12, FontStyleRegular, t.sub, StringAlignmentNear);
-    REAL row = S(25);
+    REAL row = S(23);
     RectF box(S(20), S(122), Wd - S(40), row * bookmarks::SITE_COUNT + S(10));
     FillRound(g, box, S(12), t.chip, &t.border);
-    SolidBrush dot(t.accent);
+    static Image* icon[bookmarks::SITE_COUNT];
     for (int i = 0; i < bookmarks::SITE_COUNT; i++) {
         REAL y = box.Y + S(5) + row * i;
-        g.FillEllipse(&dot, box.X + S(14), y + row / 2 - S(3), S(6), S(6));
-        std::wstring name = bookmarks::SITES[i].name;
-        if (bookmarks::SITES[i].onBar) name += L" (klasörün yanında)";
-        Text(g, name.c_str(), RectF(box.X + S(28), y, box.Width - S(32), row), 13,
+        const bookmarks::Site& s = bookmarks::SITES[i];
+        if (!icon[i]) icon[i] = LoadPng(s.icon, s.iconSize);
+        if (icon[i]) g.DrawImage(icon[i], RectF(box.X + S(12), y + row / 2 - S(8), S(16), S(16)));
+        std::wstring name = s.name;
+        if (s.onBar) name += L" (klasörün yanında)";
+        Text(g, name.c_str(), RectF(box.X + S(34), y, box.Width - S(38), row), 13,
              FontStyleRegular, t.text, StringAlignmentNear);
     }
     Text(g, g_appsMsg.c_str(), RectF(S(10), S(406), Wd - S(20), S(24)), 13, FontStyleRegular,
@@ -827,6 +844,13 @@ static void Click(int id) {
         case BTN_BACK:
             ShowApps(id == BTN_APPS);
             break;
+        case BTN_CLOCK: {
+            SetCursor(LoadCursor(nullptr, IDC_WAIT));
+            int res = clockfix::Run(g_hwnd, g_exe);
+            MessageBoxW(g_hwnd, clockfix::Message(res).c_str(), APP_NAME,
+                        res == clockfix::OK ? MB_ICONINFORMATION : MB_ICONWARNING);
+            break;
+        }
         case BTN_ADDAPPS:
             g_appsMsg = bookmarks::Add(g_hwnd, g_appsOk);
             InvalidateRect(g_hwnd, nullptr, FALSE);
@@ -959,6 +983,11 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR args, int show) {
         bool ok = false;
         bookmarks::Add(nullptr, ok, false);
         return ok ? 0 : 1;
+    }
+    if (_wcsicmp(args, L"/saat-uygula") == 0) return clockfix::Apply();
+    if (_wcsicmp(args, L"/saat") == 0) {  // pencere açmadan düzeltir, 0 başarı demektir
+        GetModuleFileNameW(nullptr, g_exe, MAX_PATH);
+        return clockfix::Run(nullptr, g_exe);
     }
 
     HANDLE mtx = CreateMutexW(nullptr, TRUE, L"MehmetKaradeniz.Erisim");

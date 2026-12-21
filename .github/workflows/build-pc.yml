@@ -25,14 +25,16 @@ jobs:
 
       - name: Derle
         run: |
+          x86_64-w64-mingw32-gcc -O2 -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -c sqlite/sqlite3.c -o sqlite64.o
+          i686-w64-mingw32-gcc -O2 -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -c sqlite/sqlite3.c -o sqlite32.o
           x86_64-w64-mingw32-windres app.rc -O coff -o app.res
           x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static -s \
-            erisim.cpp app.res -o Erisim.exe \
-            -lgdiplus -ldwmapi -lshell32 -ladvapi32 -luser32 -lgdi32 -lole32
+            erisim.cpp sqlite64.o app.res -o Erisim.exe \
+            -lgdiplus -ldwmapi -lshell32 -ladvapi32 -luser32 -lgdi32 -lole32 -lwininet
           i686-w64-mingw32-windres -DERISIM32 app.rc -O coff -o app32.res
           i686-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static -s \
-            erisim.cpp app32.res -o Erisim-32bit.exe \
-            -lgdiplus -ldwmapi -lshell32 -ladvapi32 -luser32 -lgdi32 -lole32
+            erisim.cpp sqlite32.o app32.res -o Erisim-32bit.exe \
+            -lgdiplus -ldwmapi -lshell32 -ladvapi32 -luser32 -lgdi32 -lole32 -lwininet
 
       - name: Artifact yükle
         uses: actions/upload-artifact@v4
@@ -50,4 +52,4 @@ jobs:
             pc/Erisim.exe
             pc/Erisim-32bit.exe
             pc/Siteleri-Ekle.bat
-          body: "Erisim Windows EXE (v1.8). 64 bit Windows: Erisim.exe. 32 bit Windows 7: Erisim-32bit.exe (yalnizca internet uygulamalari bolumu)."
+          body: "Erisim Windows EXE (v1.9). 64 bit Windows: Erisim.exe. 32 bit Windows 7: Erisim-32bit.exe (internet uygulamalari ve saat duzeltme)."

@@ -10,30 +10,49 @@
 #include <utility>
 #include <vector>
 
+#include "icons.h"
+#include "sqlite/sqlite3.h"
+
 namespace bookmarks {
 
 struct Site {
     const wchar_t* name;
     const char* url;
     bool onBar;  // true: klasörün içine değil, çubukta klasörün yanına
+    const unsigned char* icon;  // 16x16 PNG
+    int iconSize;
 };
 static const wchar_t* FOLDER = L"İnternet Uygulamaları";
+#define ICON(n) icons::n, sizeof(icons::n)
 static const Site SITES[] = {
-    {L"Toy Theater", "https://toytheater.com/"},
-    {L"Ücretsiz Çevrimiçi Yapbozlar", "https://www.jigsawplanet.com/?lang=tr"},
-    {L"Quick, Draw!", "https://quickdraw.withgoogle.com/"},
-    {L"AutoDraw", "https://www.autodraw.com/"},
-    {L"Güvenli Çocuk", "https://www.guvenlicocuk.org.tr/"},
-    {L"Silk – Interactive Generative Art", "http://weavesilk.com/"},
-    {L"MapCrunch - Random Street View", "https://www.mapcrunch.com/"},
-    {L"Thisissand", "https://thisissand.com/"},
-    {L"Checkbox Race!", "https://checkboxrace.com/"},
-    {L"Wayground",
+    {L"Toy Theater", "https://toytheater.com/", false,
+     ICON(toytheater)},
+    {L"Ücretsiz Çevrimiçi Yapbozlar", "https://www.jigsawplanet.com/?lang=tr", false,
+     ICON(jigsawplanet)},
+    {L"Quick, Draw!", "https://quickdraw.withgoogle.com/", false,
+     ICON(quickdraw)},
+    {L"AutoDraw", "https://www.autodraw.com/", false,
+     ICON(autodraw)},
+    {L"Güvenli Çocuk", "https://www.guvenlicocuk.org.tr/", false,
+     ICON(guvenlicocuk)},
+    {L"Silk – Interactive Generative Art", "http://weavesilk.com/", false,
+     ICON(weavesilk)},
+    {L"MapCrunch - Random Street View", "https://www.mapcrunch.com/", false,
+     ICON(mapcrunch)},
+    {L"Thisissand", "https://thisissand.com/", false,
+     ICON(thisissand)},
+    {L"Checkbox Race!", "https://checkboxrace.com/", false,
+     ICON(checkboxrace)},
+    {L"Wayground", 
      "https://wayground.com/join?source=marketing_page_nav_btn&pageSource=marketing"
-     "&cta_id=nav-enter_code",
-     true},
-    {L"Kahoot!", "https://kahoot.it/", true},
+     "&cta_id=nav-enter_code", true,
+     ICON(wayground)},
+    {L"Kahoot!", "https://kahoot.it/", true,
+     ICON(kahoot)},
+    {L"EBA", "https://www.eba.gov.tr/", true,
+     ICON(eba)},
 };
+#undef ICON
 static const int SITE_COUNT = sizeof(SITES) / sizeof(SITES[0]);
 
 // ---------- JSON ----------
@@ -220,9 +239,12 @@ static int Merge(Json& root) {
     // Buradan sonra list geçersizdir, çubuğa ekleme diziyi yeniden yerleştirir.
     for (const Site& s : SITES) {
         if (!s.onBar) continue;
-        bool have = false;
-        for (auto& k : items->kids) have = have || k.second.Str("url") == s.url;
-        if (have) continue;
+        size_t f = 0;
+        while (f < items->kids.size() && items->kids[f].second.Str("url") != s.url) f++;
+        if (f < items->kids.size()) {
+            if (f == at + 1) at = f;  // zaten yanında, sonraki bunun arkasına gelsin
+            continue;
+        }
         items->kids.emplace(items->kids.begin() + ++at, "",
                             MakeNode(++id, Utf8(s.name), "url", s.url));
         added++;
@@ -303,6 +325,89 @@ static std::wstring ProfileDir(const std::wstring& ud) {  // en son kullanılan 
             if (w[0] && !wcspbrk(w, L"\\/") && Exists(ud + L"\\" + w)) return ud + L"\\" + w;
         }
     return ud + L"\\Default";
+}
+
+// ---------- site simgeleri ----------
+// Chrome simgeleri profildeki Favicons adlı SQLite dosyasında tutar.
+static sqlite3_int64 Lookup(sqlite3* db, const char* sql, const std::string& arg) {
+    sqlite3_stmt* st = nullptr;
+    sqlite3_int64 v = -1;  // -1 hata, 0 kayıt yok
+    if (sqlite3_prepare_v2(db, sql, -1, &st, nullptr) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, arg.c_str(), -1, SQLITE_TRANSIENT);
+        int r = sqlite3_step(st);
+        v = r == SQLITE_ROW ? sqlite3_column_int64(st, 0) : r == SQLITE_DONE ? 0 : -1;
+    }
+    sqlite3_finalize(st);
+    return v;
+}
+static const char* FIND_PAGE =
+    "SELECT m.icon_id FROM icon_mapping m JOIN favicon_bitmaps b ON b.icon_id=m.icon_id "
+    "WHERE m.page_url=? AND length(b.image_data)>0";
+
+// Chrome açıkken de okunabilsin diye kilit kullanmadan bakar. Okunamazsa eksik saymaz.
+static bool IconsMissing(const std::wstring& dir) {
+    sqlite3* db = nullptr;
+    bool missing = false;
+    if (sqlite3_open_v2(Utf8((dir + L"\\Favicons").c_str()).c_str(), &db, SQLITE_OPEN_READONLY,
+                        "win32-none") == SQLITE_OK)
+        for (const Site& s : SITES) missing = missing || Lookup(db, FIND_PAGE, s.url) == 0;
+    sqlite3_close(db);
+    return missing;
+}
+static bool AddIcon(sqlite3* db, const Site& s) {
+    std::string page = s.url;
+    std::string icon = page.substr(0, page.find('/', page.find("://") + 3)) + "/favicon.ico";
+    sqlite3_int64 id = Lookup(db,
+                              "SELECT f.id FROM favicons f JOIN favicon_bitmaps b ON "
+                              "b.icon_id=f.id WHERE f.url=? AND length(b.image_data)>0",
+                              icon);
+    if (id < 0) return false;
+    sqlite3_stmt* st = nullptr;
+    bool ok = true;
+    if (id == 0) {
+        ok = sqlite3_prepare_v2(db, "INSERT INTO favicons(url,icon_type) VALUES(?,1)", -1, &st,
+                                nullptr) == SQLITE_OK;
+        sqlite3_bind_text(st, 1, icon.c_str(), -1, SQLITE_TRANSIENT);
+        ok = ok && sqlite3_step(st) == SQLITE_DONE;
+        sqlite3_finalize(st);
+        id = sqlite3_last_insert_rowid(db);
+        st = nullptr;
+        ok = ok && sqlite3_prepare_v2(db,
+                                      "INSERT INTO favicon_bitmaps(icon_id,last_updated,image_data,"
+                                      "width,height) VALUES(?,?,?,16,16)",
+                                      -1, &st, nullptr) == SQLITE_OK;
+        sqlite3_bind_int64(st, 1, id);
+        sqlite3_bind_int64(st, 2, _atoi64(ChromeTime().c_str()));
+        sqlite3_bind_blob(st, 3, s.icon, s.iconSize, SQLITE_STATIC);
+        ok = ok && sqlite3_step(st) == SQLITE_DONE;
+        sqlite3_finalize(st);
+        st = nullptr;
+    }
+    ok = ok && sqlite3_prepare_v2(db, "INSERT INTO icon_mapping(page_url,icon_id) VALUES(?,?)", -1,
+                                  &st, nullptr) == SQLITE_OK;
+    sqlite3_bind_text(st, 1, page.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 2, id);
+    ok = ok && sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    return ok;
+}
+// Eksik simgeleri yazar. Eklenen sayıyı, hata olursa -1 döndürür ve dosyayı eski haline getirir.
+static int AddIcons(const std::wstring& dir) {
+    sqlite3* db = nullptr;
+    int added = 0;
+    bool ok = sqlite3_open_v2(Utf8((dir + L"\\Favicons").c_str()).c_str(), &db,
+                              SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK;
+    if (ok) sqlite3_busy_timeout(db, 3000);
+    ok = ok && sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK;
+    for (int i = 0; ok && i < SITE_COUNT; i++) {
+        sqlite3_int64 have = Lookup(db, FIND_PAGE, SITES[i].url);
+        if (have > 0) continue;
+        ok = have == 0 && AddIcon(db, SITES[i]);
+        added++;
+    }
+    ok = ok && sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK;
+    sqlite3_close(db);  // tamamlanmamış işlem kapanırken geri alınır
+    return ok ? added : -1;
 }
 
 // ---------- Chrome süreçleri ----------
@@ -387,7 +492,7 @@ static std::wstring Add(HWND owner, bool& ok, bool ask = true) {
         // Eklenecek bir şey yoksa Chrome'a hiç dokunma.
         std::string cur;
         Json c;
-        if (ReadAll(file, cur) && Parse(cur, c) && Merge(c) == 0) {
+        if (ReadAll(file, cur) && Parse(cur, c) && Merge(c) == 0 && !IconsMissing(dir)) {
             ok = true;
             return L"Hepsi zaten ekli";
         }
@@ -416,7 +521,6 @@ static std::wstring Add(HWND owner, bool& ok, bool ask = true) {
         res = L"Sık kullanılanlar okunamadı, değişiklik yapılmadı";
     else if (added == 0) {
         ok = true;
-        res = L"Hepsi zaten ekli";
     } else {
         std::string o;
         Dump(j, o);
@@ -429,6 +533,13 @@ static std::wstring Add(HWND owner, bool& ok, bool ask = true) {
             ok = true;
             res = std::to_wstring(added) + L" site Chrome'a eklendi";
         }
+    }
+    if (ok) {
+        int icons = AddIcons(dir);
+        if (icons < 0)
+            res += added ? L", simgeler eklenemedi" : L"Simgeler eklenemedi";
+        else if (!added)
+            res = icons ? L"Simgeler eklendi" : L"Hepsi zaten ekli";
     }
     // Explorer üzerinden açılır ki Chrome yönetici yetkisiyle çalışmasın.
     if (running)

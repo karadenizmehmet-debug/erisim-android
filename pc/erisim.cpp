@@ -17,7 +17,7 @@ using std::min;
 using namespace Gdiplus;
 
 static const wchar_t* APP_NAME = L"Erişim";
-static const wchar_t* APP_VER = L"v1.7";
+static const wchar_t* APP_VER = L"v1.8";
 static const wchar_t* DOMAINS =
     L"scratch.mit.edu,github.com,github.io,githubusercontent.com,githubassets.com,"
     L"steampowered.com,steamcommunity.com,steamstatic.com,steamcontent.com,steamserver.net,"
@@ -442,16 +442,18 @@ static void PaintApps(Graphics& g, const Theme& t, REAL Wd) {
     }
     Text(g, L"İnternet uygulamaları", RectF(x, S(58), Wd - x, S(32)), 17, FontStyleRegular, t.text,
          StringAlignmentNear, L"Segoe UI Semibold");
-    Text(g, L"Chrome'un sık kullanılanlar çubuğuna klasör olarak eklenir",
+    Text(g, L"Chrome'un sık kullanılanlar çubuğuna eklenir",
          RectF(S(20), S(92), Wd - S(30), S(22)), 12, FontStyleRegular, t.sub, StringAlignmentNear);
-    REAL row = S(30);
+    REAL row = S(25);
     RectF box(S(20), S(122), Wd - S(40), row * bookmarks::SITE_COUNT + S(10));
     FillRound(g, box, S(12), t.chip, &t.border);
     SolidBrush dot(t.accent);
     for (int i = 0; i < bookmarks::SITE_COUNT; i++) {
         REAL y = box.Y + S(5) + row * i;
         g.FillEllipse(&dot, box.X + S(14), y + row / 2 - S(3), S(6), S(6));
-        Text(g, bookmarks::SITES[i].name, RectF(box.X + S(28), y, box.Width - S(32), row), 13,
+        std::wstring name = bookmarks::SITES[i].name;
+        if (bookmarks::SITES[i].onBar) name += L" (klasörün yanında)";
+        Text(g, name.c_str(), RectF(box.X + S(28), y, box.Width - S(32), row), 13,
              FontStyleRegular, t.text, StringAlignmentNear);
     }
     Text(g, g_appsMsg.c_str(), RectF(S(10), S(406), Wd - S(20), S(24)), 13, FontStyleRegular,
@@ -951,7 +953,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
-int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
+int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR args, int show) {
+    if (_wcsicmp(args, L"/ekle") == 0) {  // pencere açmadan ekler, 0 başarı demektir
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        bool ok = false;
+        bookmarks::Add(nullptr, ok, false);
+        return ok ? 0 : 1;
+    }
+
     HANDLE mtx = CreateMutexW(nullptr, TRUE, L"MehmetKaradeniz.Erisim");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND other = FindWindowW(L"ErisimWnd", nullptr);

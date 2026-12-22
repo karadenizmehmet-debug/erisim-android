@@ -18,12 +18,13 @@ using std::min;
 using namespace Gdiplus;
 
 static const wchar_t* APP_NAME = L"Erişim";
-static const wchar_t* APP_VER = L"v1.9";
+static const wchar_t* APP_VER = L"v1.10";
 static const wchar_t* DOMAINS =
     L"scratch.mit.edu,github.com,github.io,githubusercontent.com,githubassets.com,"
     L"steampowered.com,steamcommunity.com,steamstatic.com,steamcontent.com,steamserver.net,"
     L"steamusercontent.com,steam-chat.com,steamgames.com,valvesoftware.com,"
-    L"epicgames.com,epicgames.dev,epicgames.net,epicgamescdn.com,unrealengine.com";
+    L"epicgames.com,epicgames.dev,epicgames.net,epicgamescdn.com,unrealengine.com,"
+    L"xbox.com,xboxlive.com,xboxservices.com,xboxab.com,gamepass.com,playfabapi.com,playfab.com";
 static const wchar_t* STRATEGY =
     L" --wf-l3=ipv4 --wf-tcp-out=80,443"
     L" --payload=tls_client_hello"
@@ -570,17 +571,17 @@ static void Paint(HDC hdc) {
 
     // Site çipleri
     {
-        const wchar_t* names[] = {L"Scratch", L"GitHub", L"Steam", L"Epic"};
+        const wchar_t* names[] = {L"Scratch", L"GitHub", L"Steam", L"Epic", L"Xbox"};
         Font cf(L"Segoe UI", S(13), FontStyleRegular, UnitPixel);
-        REAL ws[4], total = 0, gap = S(6);
-        for (int i = 0; i < 4; i++) {
+        REAL ws[5], total = 0, gap = S(5);
+        for (int i = 0; i < 5; i++) {
             RectF m;
             g.MeasureString(names[i], -1, &cf, PointF(0, 0), &m);
-            ws[i] = m.Width + S(30);
+            ws[i] = m.Width + S(22);
             total += ws[i] + (i ? gap : 0);
         }
         REAL x = cx - total / 2;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             Chip(g, t, x + ws[i] / 2, S(286), names[i]);
             x += ws[i] + gap;
         }

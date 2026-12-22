@@ -18,13 +18,12 @@ using std::min;
 using namespace Gdiplus;
 
 static const wchar_t* APP_NAME = L"Erişim";
-static const wchar_t* APP_VER = L"v1.12";
+static const wchar_t* APP_VER = L"v1.13";
 static const wchar_t* DOMAINS =
     L"scratch.mit.edu,github.com,github.io,githubusercontent.com,githubassets.com,"
     L"steampowered.com,steamcommunity.com,steamstatic.com,steamcontent.com,steamserver.net,"
     L"steamusercontent.com,steam-chat.com,steamgames.com,valvesoftware.com,"
-    L"epicgames.com,epicgames.dev,epicgames.net,epicgamescdn.com,unrealengine.com,"
-    L"xbox.com,gamepass.com";
+    L"epicgames.com,epicgames.dev,epicgames.net,epicgamescdn.com,unrealengine.com";
 static const wchar_t* STRATEGY =
     L" --wf-l3=ipv4 --wf-tcp-out=80,443"
     L" --payload=tls_client_hello"
@@ -48,7 +47,7 @@ static const wchar_t* PROFILE3 =
     L" --lua-desync=fake:blob=fake_default_tls:ip_ttl=5:repeats=2"
     L" --payload=http_req"
     L" --lua-desync=fake:blob=fake_default_http:ip_ttl=5:repeats=2"
-    L" --hostlist-domains=xboxlive.com,xboxservices.com,xboxab.com,playfabapi.com,playfab.com";
+    L" --hostlist-domains=xboxlive.com,xboxservices.com,xboxab.com,playfabapi.com,playfab.com,xbox.com,gamepass.com,ecs.office.com";
 
 static const int W = 360, H = 582;  // istemci alanı (96 DPI)
 enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_APPS, BTN_BACK, BTN_ADDAPPS, BTN_CLOCK, BTN_COUNT };

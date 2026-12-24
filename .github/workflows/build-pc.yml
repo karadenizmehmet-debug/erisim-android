@@ -30,11 +30,11 @@ jobs:
           x86_64-w64-mingw32-windres app.rc -O coff -o app.res
           x86_64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static -s \
             erisim.cpp sqlite64.o app.res -o Erisim.exe \
-            -lgdiplus -ldwmapi -lshell32 -ladvapi32 -luser32 -lgdi32 -lole32 -lwininet
+            -lgdiplus -ldwmapi -lshell32 -ladvapi32 -luser32 -lgdi32 -lole32 -lwininet -lwintrust -lcrypt32 -lversion -luuid
           i686-w64-mingw32-windres -DERISIM32 app.rc -O coff -o app32.res
           i686-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static -s \
             erisim.cpp sqlite32.o app32.res -o Erisim-32bit.exe \
-            -lgdiplus -ldwmapi -lshell32 -ladvapi32 -luser32 -lgdi32 -lole32 -lwininet
+            -lgdiplus -ldwmapi -lshell32 -ladvapi32 -luser32 -lgdi32 -lole32 -lwininet -lwintrust -lcrypt32 -lversion -luuid
 
       - name: Artifact yükle
         uses: actions/upload-artifact@v4
@@ -52,4 +52,4 @@ jobs:
             pc/Erisim.exe
             pc/Erisim-32bit.exe
             pc/Siteleri-Ekle.bat
-          body: "Erisim Windows EXE (v1.13). 64 bit Windows: Erisim.exe. 32 bit Windows 7: Erisim-32bit.exe (internet uygulamalari ve saat duzeltme)."
+          body: "Erisim Windows EXE (v1.14). 64 bit Windows: Erisim.exe. 32 bit Windows 7: Erisim-32bit.exe (Windows 7 kurulum, internet uygulamalari ve saat duzeltme)."

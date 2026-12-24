@@ -15,10 +15,11 @@ using std::min;
 #include "bookmarks.h"
 #include "clock.h"
 #include "limiter.h"
+#include "setup7.h"
 using namespace Gdiplus;
 
 static const wchar_t* APP_NAME = L"Erişim";
-static const wchar_t* APP_VER = L"v1.13";
+static const wchar_t* APP_VER = L"v1.14";
 static const wchar_t* DOMAINS =
     L"scratch.mit.edu,github.com,github.io,githubusercontent.com,githubassets.com,"
     L"steampowered.com,steamcommunity.com,steamstatic.com,steamcontent.com,steamserver.net,"
@@ -49,8 +50,9 @@ static const wchar_t* PROFILE3 =
     L" --lua-desync=fake:blob=fake_default_http:ip_ttl=5:repeats=2"
     L" --hostlist-domains=xboxlive.com,xboxservices.com,xboxab.com,playfabapi.com,playfab.com,xbox.com,gamepass.com,ecs.office.com";
 
-static const int W = 360, H = 582;  // istemci alanı (96 DPI)
-enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_APPS, BTN_BACK, BTN_ADDAPPS, BTN_CLOCK, BTN_COUNT };
+static const int W = 360, H = 640;  // istemci alanı (96 DPI)
+enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_APPS, BTN_BACK, BTN_ADDAPPS, BTN_CLOCK, BTN_SETUP, BTN_DOWNLOAD, BTN_REPORT, BTN_ROW0,
+       BTN_COUNT = BTN_ROW0 + setup7::COUNT };
 
 // 32 bit sürümde (Windows 7) winws2 yoktur, yalnızca internet uygulamaları bölümü çalışır.
 #ifdef _WIN64
@@ -74,6 +76,15 @@ static RectF g_btn[BTN_COUNT];
 static bool g_apps = !HAS_BYPASS;  // internet uygulamaları bölümü açık
 static std::wstring g_appsMsg;
 static bool g_appsOk = false;
+static bool g_setup = false;                   // Windows 7 kurulum bölümü açık
+static bool g_can = false;                     // bu PC'ye kurulabilir (Windows 7 SP1, 32 bit)
+static DWORD g_sel = 0;                        // işaretli satırlar
+static volatile LONG g_work = 0;               // indirme veya kurulum sürüyor
+static std::wstring g_setupMsg;
+static bool g_setupOk = false;
+static HWND g_homeEdit = nullptr;
+static WNDPROC g_homeOld = nullptr;
+static HFONT g_homeFont = nullptr;
 static HWND g_limEdit = nullptr;
 static HFONT g_limFont = nullptr;
 static std::wstring g_limText;  // kutudaki geçerli son değer, boş = sınırsız
@@ -439,7 +450,10 @@ static void Footer(Graphics& g, const Theme& t, REAL Wd) {
     g_btn[BTN_CLOCK] = RectF(S(40), S(494), Wd - S(80), S(40));
     FillRound(g, g_btn[BTN_CLOCK], S(12), g_hover == BTN_CLOCK ? t.hover : t.chip, &t.border);
     Text(g, L"Saati düzelt", g_btn[BTN_CLOCK], 14, FontStyleRegular, t.text);
-    Text(g, L"Mehmet Karadeniz, 2026-2027", RectF(0, S(546), Wd, S(24)), 11, FontStyleRegular,
+    g_btn[BTN_SETUP] = RectF(S(40), S(542), Wd - S(80), S(40));
+    FillRound(g, g_btn[BTN_SETUP], S(12), g_hover == BTN_SETUP ? t.hover : t.chip, &t.border);
+    Text(g, L"Windows 7 kurulum", g_btn[BTN_SETUP], 14, FontStyleRegular, t.text);
+    Text(g, L"Mehmet Karadeniz, 2026-2027", RectF(0, S(596), Wd, S(24)), 11, FontStyleRegular,
          t.sub);
 }
 
@@ -494,6 +508,66 @@ static void PaintApps(Graphics& g, const Theme& t, REAL Wd) {
     Footer(g, t, Wd);
 }
 
+// ---------- Windows 7 kurulum bölümü ----------
+static const REAL ROW_Y = 122, ROW_H = 30;
+static void PaintSetup(Graphics& g, const Theme& t, REAL Wd) {
+    using namespace setup7;
+    g_btn[BTN_BACK] = RectF(S(14), S(58), S(32), S(32));
+    if (g_hover == BTN_BACK) FillRound(g, g_btn[BTN_BACK], S(10), t.hover);
+    Icon(g, L"\uE72B", g_btn[BTN_BACK], 14, t.text);
+    Text(g, L"Windows 7 kurulum", RectF(S(50), S(58), Wd - S(50), S(32)), 17, FontStyleRegular, t.text,
+         StringAlignmentNear, L"Segoe UI Semibold");
+    Text(g, g_can ? L"İşaretlediklerin sırayla ve sessizce kurulur" : L"Bu PC'de dosyalar indirilir, kurulum Windows 7'de yapılır",
+         RectF(S(20), S(92), Wd - S(24), S(22)), 12, FontStyleRegular, t.sub, StringAlignmentNear);
+    RectF box(S(20), S(ROW_Y - 4), Wd - S(40), S(ROW_H * COUNT + 8));
+    FillRound(g, box, S(12), t.chip, &t.border);
+    for (int i = 0; i < COUNT; i++) {
+        REAL y = S(ROW_Y + ROW_H * i);
+        bool usable = g_can || i < PKG_COUNT, on = usable && (g_sel & (1u << i));
+        if (usable) g_btn[BTN_ROW0 + i] = RectF(box.X + S(4), y + S(1), i == HOME ? S(104) : box.Width - S(8), S(ROW_H - 2));
+        if (g_hover == BTN_ROW0 + i && !g_work) FillRound(g, g_btn[BTN_ROW0 + i], S(8), t.hover);
+        RectF ck(box.X + S(12), y + S(7), S(16), S(16));
+        FillRound(g, ck, S(4), on ? t.accent : t.chip, on ? &t.accent : &t.idle);
+        if (on) {
+            Pen pen(Color(255, 255, 255, 255), S(2));
+            PointF p[3] = {PointF(ck.X + S(4), ck.Y + S(8)), PointF(ck.X + S(7), ck.Y + S(11)),
+                           PointF(ck.X + S(12), ck.Y + S(5))};
+            g.DrawLines(&pen, p, 3);
+        }
+        Text(g, LABEL[i], RectF(box.X + S(36), y, S(180), S(ROW_H)), 13, FontStyleRegular,
+             usable ? t.text : t.sub, StringAlignmentNear);
+        if (i == HOME && g_can && g_sh->state[HOME] != FAILED) continue;  // adres kutusu burada
+        LONG st = g_sh->state[i];
+        Text(g, usable ? g_sh->text[i] : L"Windows 7'de", RectF(box.X + S(130), y, box.Width - S(140), S(ROW_H)), 12,
+             FontStyleRegular, st == DONE ? t.accent : st == FAILED ? t.danger : t.sub, StringAlignmentFar);
+    }
+    Text(g, g_setupMsg.c_str(), RectF(S(6), S(464), Wd - S(12), S(24)), 12, FontStyleRegular,
+         g_work ? t.sub : g_setupOk ? t.accent : t.danger);
+    bool ready = !g_work && (g_sel & (g_can ? ALL : PACKAGES));
+    int main = g_can ? BTN_MAIN : BTN_DOWNLOAD;
+    RectF big(S(40), S(494), Wd - S(80), S(48));
+    if (ready) g_btn[main] = big;
+    Color a = ready ? t.accent : t.idle;
+    if (ready && g_hover == main)
+        a = Color(255, (BYTE)max(0, a.GetR() - 18), (BYTE)max(0, a.GetG() - 18), (BYTE)max(0, a.GetB() - 18));
+    FillRound(g, big, S(12), a);
+    Text(g, g_work ? L"Çalışıyor..." : g_can ? L"Kur" : L"Dosyaları indir", big, 15, FontStyleRegular,
+         Color(255, 255, 255, 255), StringAlignmentCenter, L"Segoe UI Semibold");
+    REAL x = S(40), w = Wd - S(80);
+    if (g_can) {
+        w = (w - S(8)) / 2;
+        RectF dl(x, S(550), w, S(38));
+        if (ready) g_btn[BTN_DOWNLOAD] = dl;
+        FillRound(g, dl, S(12), ready && g_hover == BTN_DOWNLOAD ? t.hover : t.chip, &t.border);
+        Text(g, L"Yalnızca indir", dl, 13, FontStyleRegular, ready ? t.text : t.sub);
+        x += w + S(8);
+    }
+    g_btn[BTN_REPORT] = RectF(x, S(550), w, S(38));
+    FillRound(g, g_btn[BTN_REPORT], S(12), g_hover == BTN_REPORT ? t.hover : t.chip, &t.border);
+    Text(g, L"PC raporu", g_btn[BTN_REPORT], 13, FontStyleRegular, t.text);
+    Text(g, L"Mehmet Karadeniz, 2026-2027", RectF(0, S(596), Wd, S(24)), 11, FontStyleRegular, t.sub);
+}
+
 static void Paint(HDC hdc) {
     RECT rc;
     GetClientRect(g_hwnd, &rc);
@@ -523,16 +597,19 @@ static void Paint(HDC hdc) {
     g_btn[BTN_THEME] = RectF(Wd - S(20 + 36), S(12), S(36), S(36));
     g_btn[BTN_SHARE] = RectF(Wd - S(20 + 36 + 6 + 36), S(12), S(36), S(36));
     g_btn[BTN_SITES] = RectF(Wd - S(20 + 36 + 6 + 36 + 6 + 36), S(12), S(36), S(36));
-    if (g_apps) g_btn[BTN_SITES] = RectF();
+    if (g_apps || g_setup) g_btn[BTN_SITES] = RectF();
     for (int i : {BTN_SITES, BTN_SHARE, BTN_THEME}) {
         if (g_hover == i) FillRound(g, g_btn[i], S(10), t.hover);
     }
-    if (!g_apps) Icon(g, L"", g_btn[BTN_SITES], 15, t.text);  // artı: site ekle
+    if (!g_apps && !g_setup) Icon(g, L"", g_btn[BTN_SITES], 15, t.text);  // artı: site ekle
     Icon(g, L"", g_btn[BTN_SHARE], 15, t.text);
     Icon(g, g_dark ? L"" : L"", g_btn[BTN_THEME], 15, t.text);
 
-    if (g_apps) {
-        PaintApps(g, t, Wd);
+    if (g_apps || g_setup) {
+        if (g_setup)
+            PaintSetup(g, t, Wd);
+        else
+            PaintApps(g, t, Wd);
         Graphics out(hdc);
         out.DrawImage(&bmp, 0, 0);
         return;
@@ -846,8 +923,157 @@ static void ShowApps(bool on) {
     InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 
+// ---------- kurulum bölümü denetimi ----------
+static LRESULT CALLBACK HomeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if (m == WM_CHAR && (wp == VK_RETURN || wp == VK_ESCAPE)) {
+        SetFocus(g_hwnd);
+        return 0;
+    }
+    return CallWindowProcW(g_homeOld, h, m, wp, lp);
+}
+static void LayoutHome() {
+    if (!g_homeEdit) return;
+    HFONT old = g_homeFont;
+    g_homeFont = CreateFontW(-(int)S(13), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                             CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    SendMessageW(g_homeEdit, WM_SETFONT, (WPARAM)g_homeFont, TRUE);
+    if (old) DeleteObject(old);
+    MoveWindow(g_homeEdit, (int)S(132), (int)S(ROW_Y + ROW_H * setup7::HOME + 6), (int)S(198), (int)S(19), TRUE);
+}
+static std::wstring HomeUrl() {
+    wchar_t b[260] = L"";
+    if (g_homeEdit) GetWindowTextW(g_homeEdit, b, 260);
+    std::wstring u = b;
+    while (!u.empty() && u.back() == L' ') u.pop_back();
+    while (!u.empty() && u[0] == L' ') u.erase(0, 1);
+    if (!u.empty() && u.find(L"://") == std::wstring::npos) u = L"https://" + u;
+    return u;
+}
+static void ShowSetup(bool on) {
+    using namespace setup7;
+    g_setup = on;
+    g_hover = -1;
+    if (g_limEdit) ShowWindow(g_limEdit, on || g_apps ? SW_HIDE : SW_SHOW);
+    if (on && !g_work) {
+        g_can = Supported();
+        g_setupMsg.clear();
+        g_sel = g_can ? ALL : PACKAGES;
+        for (int i = 0; i < COUNT; i++) {
+            bool have = g_can && Installed(i);
+            if (have) g_sel &= ~(1u << i);
+            Set(i, have ? DONE : IDLE, have ? L"kurulu" : Downloaded(i, PackDir()) ? L"indirildi" : L"");
+        }
+        OSVERSIONINFOEXW v = OsVer();
+        if (v.dwMajorVersion == 6 && v.dwMinorVersion == 1 && !v.wServicePackMajor) {
+            g_setupOk = false;
+            g_setupMsg = L"Önce Windows 7 Service Pack 1 kurulmalı";
+        }
+        if (g_can && !g_homeEdit) {
+            wchar_t b[256];
+            DWORD n = sizeof(b);
+            if (RegGetValueW(HKEY_CURRENT_USER, REG_KEY, L"Home", RRF_RT_REG_SZ, nullptr, b, &n) != ERROR_SUCCESS)
+                lstrcpyW(b, DEFAULT_HOME);
+            g_homeEdit = CreateWindowExW(0, L"EDIT", b, WS_CHILD | ES_AUTOHSCROLL, 0, 0, 0, 0, g_hwnd, (HMENU)2102,
+                                         (HINSTANCE)GetWindowLongPtrW(g_hwnd, GWLP_HINSTANCE), nullptr);
+            SendMessageW(g_homeEdit, EM_LIMITTEXT, 200, 0);
+            g_homeOld = (WNDPROC)SetWindowLongPtrW(g_homeEdit, GWLP_WNDPROC, (LONG_PTR)HomeProc);
+            LayoutHome();
+        }
+    }
+    if (g_homeEdit) ShowWindow(g_homeEdit, on ? SW_SHOW : SW_HIDE);
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+struct Job {
+    bool install;
+    DWORD mask;
+    std::wstring url;
+};
+static DWORD WINAPI SetupThread(void* p) {
+    Job* j = (Job*)p;
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    int res = j->install ? setup7::Install(g_hwnd, j->mask, j->url)
+                         : setup7::Download(j->mask, setup7::PackDir()) ? 0 : 1;
+    CoUninitialize();
+    PostMessageW(g_hwnd, setup7::WM_SETUP, 1 + res, j->install);
+    delete j;
+    return 0;
+}
+static void StartSetup(bool install) {
+    using namespace setup7;
+    if (g_work) return;
+    Job* j = new Job{install, g_sel & (install ? ALL : PACKAGES), HomeUrl()};
+    std::wstring bad;
+    if (!j->mask) bad = L"Önce listeden seçim yap";
+    if (install && (j->mask & (1u << HOME)) && !ValidUrl(j->url)) bad = L"Ana sayfa adresi geçersiz";
+    if (!bad.empty()) {
+        delete j;
+        g_setupOk = false;
+        g_setupMsg = bad;
+        InvalidateRect(g_hwnd, nullptr, FALSE);
+        return;
+    }
+    if (install && ValidUrl(j->url))
+        RegSetKeyValueW(HKEY_CURRENT_USER, REG_KEY, L"Home", REG_SZ, j->url.c_str(),
+                        (DWORD)((j->url.size() + 1) * sizeof(wchar_t)));
+    for (int i = 0; i < COUNT; i++)
+        if (j->mask & (1u << i)) Set(i, IDLE, L"sırada");
+    g_notify = g_hwnd;
+    g_work = 1;
+    g_setupMsg = install ? L"Kurulum sürüyor, pencereyi kapatma" : L"İndirme sürüyor, pencereyi kapatma";
+    if (g_homeEdit) EnableWindow(g_homeEdit, FALSE);
+    HANDLE t = CreateThread(nullptr, 0, SetupThread, j, 0, nullptr);
+    if (t) CloseHandle(t);
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+static void SetupDone(int res, bool install) {
+    using namespace setup7;
+    g_work = 0;
+    if (g_homeEdit) EnableWindow(g_homeEdit, TRUE);
+    g_setupOk = res == EXIT_OK || res == 3010;
+    if (!install)
+        g_setupMsg = g_setupOk ? L"İndirildi. Kurulum klasörünü Erisim-32bit.exe ile taşı" : L"Bazı dosyalar indirilemedi, tekrar dene";
+    else if (res == 3010)
+        g_setupMsg = L"Bitti. Bilgisayarı yeniden başlat";
+    else if (res == EXIT_OK)
+        g_setupMsg = L"Hepsi tamam";
+    else if (res == EXIT_CANCELLED)
+        g_setupMsg = L"Yönetici onayı verilmedi, kurulum yapılmadı";
+    else
+        g_setupMsg = g_sh->reboot ? L"Yeniden başlat, sonra tekrar Kur'a bas" : L"Bazıları kurulamadı, tekrar dene";
+    for (int i = 0; i < COUNT; i++)
+        if (install && g_sh->state[i] == DONE) g_sel &= ~(1u << i);  // tekrar denemede yalnızca kalanlar
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+
 static void Click(int id) {
+    if (g_setup) {
+        if (id >= BTN_ROW0) {
+            if (!g_work) g_sel ^= 1u << (id - BTN_ROW0);
+            InvalidateRect(g_hwnd, nullptr, FALSE);
+            return;
+        }
+        switch (id) {
+            case BTN_BACK:
+                ShowSetup(false);
+                return;
+            case BTN_MAIN:
+            case BTN_DOWNLOAD:
+                StartSetup(id == BTN_MAIN);
+                return;
+            case BTN_REPORT: {
+                std::wstring p = setup7::SaveReport();
+                if (p.empty())
+                    MessageBoxW(g_hwnd, L"Rapor yazılamadı.", APP_NAME, MB_ICONWARNING);
+                else
+                    ShellExecuteW(g_hwnd, L"open", L"notepad.exe", (L"\"" + p + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+                return;
+            }
+        }
+    }
     switch (id) {
+        case BTN_SETUP:
+            ShowSetup(true);
+            break;
         case BTN_APPS:
         case BTN_BACK:
             ShowApps(id == BTN_APPS);
@@ -873,6 +1099,7 @@ static void Click(int id) {
             ApplyTitleBar();
             InvalidateRect(g_hwnd, nullptr, FALSE);
             if (g_limEdit) InvalidateRect(g_limEdit, nullptr, TRUE);
+            if (g_homeEdit) InvalidateRect(g_homeEdit, nullptr, TRUE);
             break;
         case BTN_SHARE:
             Share();
@@ -897,6 +1124,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                 if (HIWORD(wp) == EN_KILLFOCUS) CommitLimit();
             }
             return 0;
+        case setup7::WM_SETUP:
+            if (wp) SetupDone((int)wp - 1, lp != 0);
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        case WM_CTLCOLORSTATIC:
         case WM_CTLCOLOREDIT: {
             static HBRUSH br = nullptr;
             Theme t = g_dark ? Dark() : Light();
@@ -955,7 +1187,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_KEYDOWN:
-            if (!g_apps && (wp == VK_SPACE || wp == VK_RETURN)) Toggle();
+            if (!g_apps && !g_setup && (wp == VK_SPACE || wp == VK_RETURN)) Toggle();
             return 0;
         case WM_DPICHANGED: {
             g_dpi = HIWORD(wp);
@@ -963,6 +1195,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
                          SWP_NOZORDER | SWP_NOACTIVATE);
             if (g_limEdit) LayoutLimit();
+            LayoutHome();
             InvalidateRect(h, nullptr, FALSE);
             return 0;
         }
@@ -972,6 +1205,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             if (wp && HAS_BYPASS) StopBypass();
             return 0;
         case WM_CLOSE:
+            if (g_work && MessageBoxW(h, L"İşlem sürüyor. Yine de kapatılsın mı?", APP_NAME,
+                                      MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+                return 0;
             if (HAS_BYPASS) {
                 CommitLimit();
                 StopBypass();
@@ -996,6 +1232,23 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR args, int show) {
     if (_wcsicmp(args, L"/saat") == 0) {  // pencere açmadan düzeltir, 0 başarı demektir
         GetModuleFileNameW(nullptr, g_exe, MAX_PATH);
         return clockfix::Run(nullptr, g_exe);
+    }
+
+    {
+        // Sessiz çalışma: /indir, /kur [ana sayfa], /rapor. 0 başarı, 3010 yeniden başlatma gerekli.
+        int n = 0;
+        wchar_t** a = CommandLineToArgvW(GetCommandLineW(), &n);
+        std::wstring c = n > 1 ? a[1] : L"";
+        if (c == L"/kur-yonetici") return setup7::AdminMain(n, a);
+        if (c == L"/indir") return setup7::Download(setup7::PACKAGES, setup7::PackDir()) ? 0 : 1;
+        if (c == L"/rapor") return setup7::SaveReport().empty() ? 1 : 0;
+        if (c == L"/kur") {
+            std::wstring u = n > 2 ? a[2] : setup7::DEFAULT_HOME;
+            if (!setup7::ValidUrl(u)) return 1;
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            return setup7::Install(nullptr, setup7::ALL, u);
+        }
+        LocalFree(a);
     }
 
     HANDLE mtx = CreateMutexW(nullptr, TRUE, L"MehmetKaradeniz.Erisim");

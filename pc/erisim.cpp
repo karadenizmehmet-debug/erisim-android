@@ -16,10 +16,11 @@ using std::min;
 #include "clock.h"
 #include "limiter.h"
 #include "setup7.h"
+#include "drivers.h"
 using namespace Gdiplus;
 
 static const wchar_t* APP_NAME = L"Erişim";
-static const wchar_t* APP_VER = L"v1.17";
+static const wchar_t* APP_VER = L"v1.18";
 static const wchar_t* DOMAINS =
     L"scratch.mit.edu,github.com,github.io,githubusercontent.com,githubassets.com,"
     L"steampowered.com,steamcommunity.com,steamstatic.com,steamcontent.com,steamserver.net,"
@@ -51,7 +52,7 @@ static const wchar_t* PROFILE3 =
     L" --hostlist-domains=xboxlive.com,xboxservices.com,xboxab.com,playfabapi.com,playfab.com,xbox.com,gamepass.com,ecs.office.com";
 
 static const int W = 360, H = 640;  // istemci alanı (96 DPI)
-enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_APPS, BTN_BACK, BTN_ADDAPPS, BTN_CLOCK, BTN_SETUP, BTN_UPDATE, BTN_DOWNLOAD, BTN_REPORT, BTN_ROW0,
+enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_APPS, BTN_BACK, BTN_ADDAPPS, BTN_CLOCK, BTN_SETUP, BTN_UPDATE, BTN_DRIVERS, BTN_RESCAN, BTN_DEVMGR, BTN_DOWNLOAD, BTN_REPORT, BTN_ROW0,
        BTN_COUNT = BTN_ROW0 + setup7::COUNT };
 
 // 32 bit sürümde (Windows 7) winws2 yoktur, yalnızca internet uygulamaları bölümü çalışır.
@@ -77,6 +78,11 @@ static bool g_apps = !HAS_BYPASS;  // internet uygulamaları bölümü açık
 static std::wstring g_appsMsg;
 static bool g_appsOk = false;
 static bool g_setup = false;                   // Windows 7 kurulum bölümü açık
+static bool g_drv = false;                     // sürücü bölümü açık
+static std::vector<drivers::Device> g_devs;    // yalnızca pencere iş parçacığı değiştirir
+static bool g_scanning = false;
+static std::wstring g_drvMsg;
+static bool g_drvOk = false;
 static bool g_checking = false;                // güncelleme kontrolü sürüyor
 static bool g_can = false;                     // bu PC'ye kurulabilir (Windows 7 SP1, 32 bit)
 static DWORD g_sel = 0;                        // işaretli satırlar
@@ -457,9 +463,12 @@ static void Footer(Graphics& g, const Theme& t, REAL Wd) {
     g_btn[BTN_CLOCK] = RectF(S(40), S(494), HAS_BYPASS ? Wd - S(80) : half, S(40));
     FillRound(g, g_btn[BTN_CLOCK], S(12), g_hover == BTN_CLOCK ? t.hover : t.chip, &t.border);
     Text(g, L"Saati düzelt", g_btn[BTN_CLOCK], 14, FontStyleRegular, t.text);
-    g_btn[BTN_SETUP] = RectF(S(40), S(542), Wd - S(80), S(40));
+    g_btn[BTN_DRIVERS] = RectF(S(48) + half, S(542), half, S(40));
+    FillRound(g, g_btn[BTN_DRIVERS], S(12), g_hover == BTN_DRIVERS ? t.hover : t.chip, &t.border);
+    Text(g, L"Sürücüler", g_btn[BTN_DRIVERS], 14, FontStyleRegular, t.text);
+    g_btn[BTN_SETUP] = RectF(S(40), S(542), half, S(40));
     FillRound(g, g_btn[BTN_SETUP], S(12), g_hover == BTN_SETUP ? t.hover : t.chip, &t.border);
-    Text(g, HAS_BYPASS ? L"Güncellemeleri kontrol et" : L"Windows 7 kurulum", g_btn[BTN_SETUP], 14, FontStyleRegular, t.text);
+    Text(g, HAS_BYPASS ? L"Güncellemeler" : L"Windows 7 kurulum", g_btn[BTN_SETUP], HAS_BYPASS ? 14 : 13, FontStyleRegular, t.text);
     Text(g, L"Mehmet Karadeniz, 2026-2027", RectF(0, S(596), Wd, S(24)), 11, FontStyleRegular,
          t.sub);
 }
@@ -575,6 +584,54 @@ static void PaintSetup(Graphics& g, const Theme& t, REAL Wd) {
     Text(g, L"Mehmet Karadeniz, 2026-2027", RectF(0, S(596), Wd, S(24)), 11, FontStyleRegular, t.sub);
 }
 
+// ---------- sürücü bölümü ----------
+static const int DRV_ROWS = 12;
+static void PaintDrivers(Graphics& g, const Theme& t, REAL Wd) {
+    g_btn[BTN_BACK] = RectF(S(14), S(58), S(32), S(32));
+    if (g_hover == BTN_BACK) FillRound(g, g_btn[BTN_BACK], S(10), t.hover);
+    Icon(g, L"\uE72B", g_btn[BTN_BACK], 14, t.text);
+    Text(g, L"Sürücüler", RectF(S(50), S(58), Wd - S(50), S(32)), 17, FontStyleRegular, t.text, StringAlignmentNear,
+         L"Segoe UI Semibold");
+    int bad = 0;
+    for (const drivers::Device& d : g_devs) bad += d.problem;
+    std::wstring sub = g_scanning ? L"Aygıtlar taranıyor..." : bad ? std::to_wstring(bad) + L" aygıtın sürücüsü eksik veya hatalı"
+                                                                 : L"Eksik veya hatalı sürücü yok";
+    Text(g, sub.c_str(), RectF(S(20), S(92), Wd - S(24), S(22)), 12, FontStyleRegular, bad ? t.danger : t.sub, StringAlignmentNear);
+    RectF box(S(20), S(ROW_Y - 4), Wd - S(40), S(ROW_H * DRV_ROWS + 8));
+    FillRound(g, box, S(12), t.chip, &t.border);
+    int n = (int)g_devs.size(), show = n > DRV_ROWS ? DRV_ROWS - 1 : n;
+    for (int i = 0; i < show; i++) {
+        REAL y = S(ROW_Y + ROW_H * i);
+        Text(g, g_devs[i].name.c_str(), RectF(box.X + S(12), y, box.Width - S(116), S(ROW_H)), 12, FontStyleRegular, t.text,
+             StringAlignmentNear);
+        Text(g, g_devs[i].status.c_str(), RectF(box.X + box.Width - S(102), y, S(92), S(ROW_H)), 12, FontStyleRegular,
+             g_devs[i].problem ? t.danger : t.sub, StringAlignmentFar);
+    }
+    if (n > show)
+        Text(g, (L"ve " + std::to_wstring(n - show) + L" aygıt daha").c_str(),
+             RectF(box.X + S(12), S(ROW_Y + ROW_H * show), box.Width - S(24), S(ROW_H)), 12, FontStyleRegular, t.sub, StringAlignmentNear);
+    Text(g, g_drvMsg.c_str(), RectF(S(6), S(464), Wd - S(12), S(24)), 12, FontStyleRegular,
+         g_work ? t.sub : g_drvOk ? t.accent : t.danger);
+    bool ready = !g_work && !g_scanning;
+    RectF big(S(40), S(494), Wd - S(80), S(48));
+    if (ready) g_btn[BTN_MAIN] = big;
+    Color a = ready ? t.accent : t.idle;
+    if (ready && g_hover == BTN_MAIN)
+        a = Color(255, (BYTE)max(0, a.GetR() - 18), (BYTE)max(0, a.GetG() - 18), (BYTE)max(0, a.GetB() - 18));
+    FillRound(g, big, S(12), a);
+    Text(g, g_work ? L"Çalışıyor..." : L"Güncel sürücü bul ve kur", big, 15, FontStyleRegular, Color(255, 255, 255, 255),
+         StringAlignmentCenter, L"Segoe UI Semibold");
+    REAL w = (Wd - S(88)) / 2;
+    RectF l(S(40), S(550), w, S(38)), rr(S(48) + w, S(550), w, S(38));
+    if (ready) g_btn[BTN_RESCAN] = l;
+    FillRound(g, l, S(12), ready && g_hover == BTN_RESCAN ? t.hover : t.chip, &t.border);
+    Text(g, L"Yeniden tara", l, 13, FontStyleRegular, ready ? t.text : t.sub);
+    g_btn[BTN_DEVMGR] = rr;
+    FillRound(g, rr, S(12), g_hover == BTN_DEVMGR ? t.hover : t.chip, &t.border);
+    Text(g, L"Aygıt Yöneticisi", rr, 13, FontStyleRegular, t.text);
+    Text(g, L"Mehmet Karadeniz, 2026-2027", RectF(0, S(596), Wd, S(24)), 11, FontStyleRegular, t.sub);
+}
+
 static void Paint(HDC hdc) {
     RECT rc;
     GetClientRect(g_hwnd, &rc);
@@ -604,16 +661,18 @@ static void Paint(HDC hdc) {
     g_btn[BTN_THEME] = RectF(Wd - S(20 + 36), S(12), S(36), S(36));
     g_btn[BTN_SHARE] = RectF(Wd - S(20 + 36 + 6 + 36), S(12), S(36), S(36));
     g_btn[BTN_SITES] = RectF(Wd - S(20 + 36 + 6 + 36 + 6 + 36), S(12), S(36), S(36));
-    if (g_apps || g_setup) g_btn[BTN_SITES] = RectF();
+    if (g_apps || g_setup || g_drv) g_btn[BTN_SITES] = RectF();
     for (int i : {BTN_SITES, BTN_SHARE, BTN_THEME}) {
         if (g_hover == i) FillRound(g, g_btn[i], S(10), t.hover);
     }
-    if (!g_apps && !g_setup) Icon(g, L"", g_btn[BTN_SITES], 15, t.text);  // artı: site ekle
+    if (!g_apps && !g_setup && !g_drv) Icon(g, L"", g_btn[BTN_SITES], 15, t.text);  // artı: site ekle
     Icon(g, L"", g_btn[BTN_SHARE], 15, t.text);
     Icon(g, g_dark ? L"" : L"", g_btn[BTN_THEME], 15, t.text);
 
-    if (g_apps || g_setup) {
-        if (g_setup)
+    if (g_apps || g_setup || g_drv) {
+        if (g_drv)
+            PaintDrivers(g, t, Wd);
+        else if (g_setup)
             PaintSetup(g, t, Wd);
         else
             PaintApps(g, t, Wd);
@@ -1119,7 +1178,92 @@ static void CheckUpdates() {
     CloseHandle(pi.hProcess);
 }
 
+// ---------- sürücü bölümü denetimi ----------
+static const UINT WM_SCANNED = WM_APP + 9, WM_DRVMSG = WM_APP + 10;
+static DWORD WINAPI ScanThread(void*) {
+    PostMessageW(g_hwnd, WM_SCANNED, 0, (LPARAM) new std::vector<drivers::Device>(drivers::Scan()));
+    return 0;
+}
+static void Rescan() {
+    if (g_scanning) return;
+    HANDLE t = CreateThread(nullptr, 0, ScanThread, nullptr, 0, nullptr);
+    if (!t) return;
+    CloseHandle(t);
+    g_scanning = true;
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+// wp: 0 sürüyor, 1 bitti, 2 hata
+static void DrvSay(const std::wstring& m, WPARAM state) {
+    PostMessageW(g_hwnd, WM_DRVMSG, state, (LPARAM) new std::wstring(m));
+}
+static DWORD WINAPI DriverThread(void*) {
+    std::wstring exe, err;
+    if (!drivers::Ensure(exe, err, [](const std::wstring& m) { DrvSay(m, 0); })) {
+        DrvSay(err, 2);
+        return 0;
+    }
+    DrvSay(L"Geri yükleme noktası oluşturuluyor", 0);
+    int rp = drivers::RestorePoint(g_hwnd);
+    if (rp == 2) {
+        DrvSay(L"Yönetici onayı verilmedi, hiçbir şey kurulmadı", 2);
+        return 0;
+    }
+    std::wstring who = setup7::Signer(exe);
+    std::wstring q = (rp ? L"UYARI: Geri yükleme noktası oluşturulamadı (Sistem Geri Yükleme kapalı olabilir). "
+                           L"Yanlış sürücü kurulursa geri dönmek zor olur.\n\n"
+                         : L"Geri yükleme noktası oluşturuldu.\n\n") +
+                     std::wstring(L"Snappy Driver Installer Origin açılacak.\nİmza: ") +
+                     (who.empty() ? L"yok (geliştiricinin sitesinden indirildi)" : who) +
+                     L"\n\n1. İlk açılışta yalnızca dizinleri (indexes) indir.\n"
+                     L"2. Kurmak istediğin sürücüleri işaretle.\n"
+                     L"3. Kur'a bas. Gereken paketi indirip kurar.\n\nDevam edilsin mi?";
+    if (MessageBoxW(g_hwnd, q.c_str(), APP_NAME, MB_YESNO | (rp ? MB_ICONWARNING | MB_DEFBUTTON2 : MB_ICONQUESTION)) != IDYES) {
+        DrvSay(L"Vazgeçildi, sürücü kurulmadı", 2);
+        return 0;
+    }
+    std::wstring dir = exe.substr(0, exe.rfind(L'\\'));
+    if ((INT_PTR)ShellExecuteW(g_hwnd, L"open", exe.c_str(), nullptr, dir.c_str(), SW_SHOWNORMAL) <= 32)
+        DrvSay(L"SDIO açılamadı", 2);
+    else
+        DrvSay(L"SDIO açıldı. Bitince \"Yeniden tara\"ya bas", 1);
+    return 0;
+}
+static void ShowDrivers(bool on) {
+    g_drv = on;
+    g_hover = -1;
+    if (g_limEdit) ShowWindow(g_limEdit, on || g_apps ? SW_HIDE : SW_SHOW);
+    if (on && !g_work) {
+        g_drvMsg.clear();
+        Rescan();
+    }
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+
 static void Click(int id) {
+    if (g_drv) {
+        switch (id) {
+            case BTN_BACK:
+                ShowDrivers(false);
+                return;
+            case BTN_RESCAN:
+                g_drvMsg.clear();
+                Rescan();
+                return;
+            case BTN_DEVMGR:
+                ShellExecuteW(g_hwnd, L"open", setup7::Sys(L"mmc.exe").c_str(), L"devmgmt.msc", nullptr, SW_SHOWNORMAL);
+                return;
+            case BTN_MAIN: {
+                if (g_work) return;
+                HANDLE t = CreateThread(nullptr, 0, DriverThread, nullptr, 0, nullptr);
+                if (!t) return;
+                CloseHandle(t);
+                g_work = 1;
+                g_drvMsg = L"Hazırlanıyor";
+                InvalidateRect(g_hwnd, nullptr, FALSE);
+                return;
+            }
+        }
+    }
     if (g_setup) {
         if (id >= BTN_ROW0) {
             if (!g_work) g_sel ^= 1u << (id - BTN_ROW0);
@@ -1135,7 +1279,7 @@ static void Click(int id) {
                 StartSetup(id == BTN_MAIN);
                 return;
             case BTN_REPORT: {
-                std::wstring p = setup7::SaveReport();
+                std::wstring p = setup7::SaveReport(drivers::ReportText());
                 if (p.empty())
                     MessageBoxW(g_hwnd, L"Rapor yazılamadı.", APP_NAME, MB_ICONWARNING);
                 else
@@ -1145,6 +1289,9 @@ static void Click(int id) {
         }
     }
     switch (id) {
+        case BTN_DRIVERS:
+            ShowDrivers(true);
+            break;
         case BTN_UPDATE:
             CheckUpdates7();
             break;
@@ -1204,6 +1351,23 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                 if (HIWORD(wp) == EN_KILLFOCUS) CommitLimit();
             }
             return 0;
+        case WM_SCANNED: {
+            std::vector<drivers::Device>* v = (std::vector<drivers::Device>*)lp;
+            g_devs.swap(*v);
+            delete v;
+            g_scanning = false;
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
+        case WM_DRVMSG: {
+            std::wstring* m = (std::wstring*)lp;
+            g_drvMsg = *m;
+            delete m;
+            if (wp) g_work = 0;
+            g_drvOk = wp == 1;
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
         case WM_UPDATES:
             UpdatesFound((DWORD)wp);
             return 0;
@@ -1270,7 +1434,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_KEYDOWN:
-            if (!g_apps && !g_setup && (wp == VK_SPACE || wp == VK_RETURN)) Toggle();
+            if (!g_apps && !g_setup && !g_drv && (wp == VK_SPACE || wp == VK_RETURN)) Toggle();
             return 0;
         case WM_DPICHANGED: {
             g_dpi = HIWORD(wp);
@@ -1325,7 +1489,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR args, int show) {
         std::wstring c = n > 1 ? a[1] : L"";
         if (c == L"/kur-yonetici") return setup7::AdminMain(n, a);
         if (c == L"/indir") return setup7::Download(setup7::PACKAGES, setup7::PackDir()) ? 0 : 1;
-        if (c == L"/rapor") return setup7::SaveReport().empty() ? 1 : 0;
+        if (c == L"/rapor") return setup7::SaveReport(drivers::ReportText()).empty() ? 1 : 0;
         if (c == L"/guncelle") {
             if (!setup7::Supported()) return setup7::EXIT_UNSUPPORTED;
             DWORD m = setup7::FindUpdates();

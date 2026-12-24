@@ -308,7 +308,7 @@ static bool FileDone(const File& f) {
 static const DWORD ROOTS_VERSION = 20261130;  // gömülü sertifika listesinin tarihi
 static const wchar_t* const FAST = L"SOFTWARE\\MehmetKaradeniz\\Erisim\\Hizlandirma";
 static bool Installed(int i) {
-    if (i == SPEED) return RegDw(HKEY_LOCAL_MACHINE, FAST, L"Yapildi") && RegDw(HKEY_CURRENT_USER, FAST, L"Yapildi");
+    if (i == SPEED) return RegDw(HKEY_LOCAL_MACHINE, FAST, L"Yapildi") >= 2 && RegDw(HKEY_CURRENT_USER, FAST, L"Yapildi");
     if (i >= PKG_COUNT) return false;
     if (i == CERT && RegDw(HKEY_LOCAL_MACHINE, OWN, L"Sertifika") < ROOTS_VERSION) return false;
     for (const File& f : FILES)
@@ -883,6 +883,68 @@ static bool RestoreAll(HKEY root) {
     return ok;
 }
 static const GUID HIGH_PERF = {0x8c5e7fda, 0xe8bf, 0x4a96, {0x9a, 0x85, 0xa6, 0xe2, 0x3a, 0x8c, 0x63, 0x5c}};
+// ---------- hizmetler, Chrome ve sanal bellek ----------
+// Arama dizini, faks, uzak kayıt defteri, medya paylaşımı, telemetri. Yazıcı ve ağ hizmetleri listede yok.
+static const wchar_t* const SERVICES[] = {L"WSearch", L"Fax", L"RemoteRegistry", L"WMPNetworkSvc", L"DiagTrack"};
+static std::wstring ServiceKey(const wchar_t* n) { return std::wstring(L"SYSTEM\\CurrentControlSet\\Services\\") + n; }
+static bool ServiceStart(const wchar_t* name, DWORD start, bool stop) {
+    SC_HANDLE m = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    SC_HANDLE s = m ? OpenServiceW(m, name, SERVICE_CHANGE_CONFIG | SERVICE_STOP) : nullptr;
+    bool ok = !m ? false : !s ? GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST
+                              : ChangeServiceConfigW(s, SERVICE_NO_CHANGE, start, SERVICE_NO_CHANGE, nullptr, nullptr, nullptr,
+                                                     nullptr, nullptr, nullptr, nullptr) != 0;
+    SERVICE_STATUS st;
+    if (s && ok && stop) ControlService(s, SERVICE_CONTROL_STOP, &st);
+    if (s) CloseServiceHandle(s);
+    if (m) CloseServiceHandle(m);
+    return ok;
+}
+static bool TrimServices() {
+    bool ok = true;
+    for (const wchar_t* n : SERVICES) {
+        std::wstring k = ServiceKey(n);
+        DWORD start = RegDw(HKEY_LOCAL_MACHINE, k.c_str(), L"Start", 99);
+        if (start == 99 || start == SERVICE_DISABLED) continue;  // yok veya zaten kapalı
+        bool one = Backup(HKEY_LOCAL_MACHINE, k.c_str(), L"Start") && ServiceStart(n, SERVICE_DISABLED, true);
+        if (!one) Log(std::wstring(L"Hizmet kapatılamadı: ") + n);
+        ok = one && ok;
+    }
+    return ok;
+}
+static void RestoreServices() {
+    std::wstring bk = FastKey(L"Ayar");
+    for (const wchar_t* n : SERVICES) {
+        DWORD v = RegDw(HKEY_LOCAL_MACHINE, bk.c_str(), (ServiceKey(n) + L"|Start").c_str(), 99);
+        if (v != 99) ServiceStart(n, v, false);
+    }
+}
+// Sanal bellek kapalıysa veya 1 GB'tan küçük sabitlenmişse bozuk sayılır. Elle ayarlanmış sağlam değere dokunulmaz.
+static bool PagingBroken(const std::wstring& v) {
+    if (v.empty()) return true;
+    if (v[0] == L'?') return false;
+    size_t p = v.find(L".sys");
+    unsigned lo = 0, hi = 0;
+    if (p == std::wstring::npos || swscanf(v.c_str() + p + 4, L"%u %u", &lo, &hi) != 2) return false;
+    return hi != 0 && hi < 1024;  // 0 0: boyutu Windows belirler
+}
+static bool FixPaging() {
+    const wchar_t* k = L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management";
+    DWORD t = 0;
+    std::vector<BYTE> d;
+    if (!ReadRaw(HKEY_LOCAL_MACHINE, k, L"PagingFiles", t, d)) d.clear();
+    d.resize(d.size() + 4);
+    const wchar_t* w = (const wchar_t*)d.data();
+    // Birden fazla diskte dosya varsa toplamı yeterli olabilir, dokunulmaz.
+    if (*w && w[wcslen(w) + 1]) return true;
+    if (!PagingBroken(w)) return true;
+    static const wchar_t AUTO[] = L"?:\\pagefile.sys\0";
+    if (!Backup(HKEY_LOCAL_MACHINE, k, L"PagingFiles") ||
+        RegSetKeyValueW(HKEY_LOCAL_MACHINE, k, L"PagingFiles", REG_MULTI_SZ, AUTO, sizeof(AUTO)) != ERROR_SUCCESS)
+        return false;
+    Log(L"Sanal bellek otomatiğe alındı");
+    InterlockedExchange(&g_sh->reboot, 1);
+    return true;
+}
 static bool SpeedAdmin(int& count) {
     count = TrimStartup(HKEY_LOCAL_MACHINE);
     GUID* old = nullptr;
@@ -892,8 +954,11 @@ static bool SpeedAdmin(int& count) {
     bool ok = ReadRaw(HKEY_LOCAL_MACHINE, FAST, L"GucPlani", t, d) ||
               RegSetKeyValueW(HKEY_LOCAL_MACHINE, FAST, L"GucPlani", REG_BINARY, old, sizeof(GUID)) == ERROR_SUCCESS;
     LocalFree(old);
+    ok = Tune(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Policies\\Google\\Chrome", L"BackgroundModeEnabled", 0) && ok;
+    ok = TrimServices() && ok;
+    ok = FixPaging() && ok;
     // Yalnızca her şey başarılıysa "yapıldı" sayılır.
-    return ok && PowerSetActiveScheme(nullptr, &HIGH_PERF) == ERROR_SUCCESS && PutDw(HKEY_LOCAL_MACHINE, FAST, L"Yapildi", 1);
+    return ok && PowerSetActiveScheme(nullptr, &HIGH_PERF) == ERROR_SUCCESS && PutDw(HKEY_LOCAL_MACHINE, FAST, L"Yapildi", 2);
 }
 static bool SpeedUser(int& count) {
     const HKEY U = HKEY_CURRENT_USER;
@@ -924,6 +989,7 @@ static bool UndoAdmin() {
     bool ok = true;
     if (ReadRaw(HKEY_LOCAL_MACHINE, FAST, L"GucPlani", t, d) && d.size() == sizeof(GUID))
         ok = PowerSetActiveScheme(nullptr, (const GUID*)d.data()) == ERROR_SUCCESS;
+    RestoreServices();
     return ok && RestoreAll(HKEY_LOCAL_MACHINE);
 }
 
@@ -973,8 +1039,8 @@ static void AdminWork(DWORD mask, const std::wstring& src, const std::wstring& u
     if (mask & (1u << SPEED)) {
         int n = 0;
         bool ok = SpeedAdmin(n);
-        Set(SPEED, ok ? BUSY : FAILED, ok ? std::to_wstring(n) : L"güç planı ayarlanamadı");
-        Log(L"Hızlandırma: açılıştan " + std::to_wstring(n) + L" program çıkarıldı, güç planı " + (ok ? L"tamam" : L"ayarlanamadı"));
+        Set(SPEED, ok ? BUSY : FAILED, ok ? std::to_wstring(n) : L"bazı ayarlar yapılamadı");
+        Log(L"Hızlandırma: açılıştan " + std::to_wstring(n) + L" program çıkarıldı, ayarlar " + (ok ? L"tamam" : L"eksik kaldı"));
     }
     if (mask & UNDO) Set(SPEED, UndoAdmin() ? BUSY : FAILED, L"geri alınamadı");
     if (!tmp.empty()) RemoveTree(tmp);
@@ -1184,7 +1250,7 @@ static std::wstring UpdateList(DWORD m) {
 }
 
 // ---------- PC raporu ----------
-static std::wstring Report() {
+static std::wstring Report(const std::wstring& extra) {
     std::wstring r;
     auto line = [&](const std::wstring& a, const std::wstring& b) { r += a + L": " + b + L"\r\n"; };
     wchar_t b[256];
@@ -1220,6 +1286,7 @@ static std::wstring Report() {
     line(L"Firefox", f.empty() ? L"yok" : VerText(FileVer(f + L"\\firefox.exe")));
     r += L"\r\nPAKETLER\r\n";
     for (int i = 0; i < PKG_COUNT; i++) line(LABEL[i], Installed(i) ? L"kurulu" : L"EKSİK");
+    r += extra;
     std::string log = ReadFileAll(WinDir() + L"\\Logs\\Erisim-kurulum.log");
     if (!log.empty()) {
         if (log.size() > 3000) log = log.substr(log.find('\n', log.size() - 3000) + 1);
@@ -1232,11 +1299,11 @@ static std::wstring Report() {
     return r;
 }
 // Raporu programın yanındaki Raporlar klasörüne, olmazsa masaüstüne yazar.
-static std::wstring SaveReport() {
+static std::wstring SaveReport(const std::wstring& extra) {
     wchar_t pc[64];
     DWORD n = 64;
     if (!GetComputerNameW(pc, &n)) lstrcpyW(pc, L"PC");
-    std::string s = "\xEF\xBB\xBF" + U8(Report());
+    std::string s = "\xEF\xBB\xBF" + U8(Report(extra));
     std::wstring d = ExeDir() + L"\\Raporlar";
     CreateDirectoryW(d.c_str(), nullptr);
     std::wstring p = d + L"\\" + pc + L".txt";

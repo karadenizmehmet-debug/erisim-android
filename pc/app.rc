@@ -7,8 +7,8 @@
 1 24 "app.manifest"
 #endif
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,17,0,0
-PRODUCTVERSION 1,17,0,0
+FILEVERSION 1,18,0,0
+PRODUCTVERSION 1,18,0,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -18,9 +18,9 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Mehmet Karadeniz"
       VALUE "FileDescription", "Erisim - Scratch, GitHub, Steam, Epic, Rockstar, Xbox"
-      VALUE "FileVersion", "1.17.0"
+      VALUE "FileVersion", "1.18.0"
       VALUE "ProductName", "Erisim"
-      VALUE "ProductVersion", "1.17.0"
+      VALUE "ProductVersion", "1.18.0"
       VALUE "LegalCopyright", "Mehmet Karadeniz, 2026-2027"
       VALUE "OriginalFilename", "Erisim.exe"
     END

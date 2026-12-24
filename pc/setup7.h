@@ -97,6 +97,7 @@ struct Shared {
     volatile LONG state[COUNT];
     wchar_t text[COUNT][48];
     volatile LONG reboot;
+    ULONGLONG ffMin;  // güncelleme kontrolünde bulunan en yeni Firefox, 0 ise bakılmaz
 };
 static Shared g_local;
 static Shared* g_sh = &g_local;
@@ -296,7 +297,7 @@ static bool FileDone(const File& f) {
         }
         case FIREFOX: {
             std::wstring d = FirefoxDir();
-            return !d.empty() && (FileVer(d + L"\\firefox.exe") >> 48) >= 115;
+            return !d.empty() && FileVer(d + L"\\firefox.exe") >= max(115ULL << 48, g_sh->ffMin);
         }
         case CHROME:
             return FileVer(ChromePath()) >= ((109ULL << 48) | (5414ULL << 16) | 120);
@@ -620,7 +621,8 @@ static bool MachineTls() {
 static bool InstallFile(const File& f, const std::wstring& src, const std::wstring& tmp, std::wstring& err) {
     std::wstring from = src + L"\\" + f.name, p = tmp + L"\\" + f.name;
     bool ready = false;
-    if (IsFile(from)) {
+    // Firefox güncellenirken Kurulum klasöründeki eski dosya kullanılmaz.
+    if (IsFile(from) && !(f.item == FIREFOX && g_sh->ffMin)) {
         Set(f.item, BUSY, L"kontrol ediliyor");
         ready = CopyFileW(from.c_str(), p.c_str(), FALSE) && Verify(f, p);
     }
@@ -1126,6 +1128,59 @@ static int Install(HWND owner, DWORD mask, const std::wstring& url) {
     }
     if (!stage.empty()) RemoveTree(stage);
     return res;
+}
+
+// ---------- güncelleme kontrolü ----------
+// "FIREFOX_ESR115": "115.47.0esr" satırından sürümü okur. Beklenmeyen içerikte 0 döner.
+static ULONGLONG ParseEsr(const std::string& j) {
+    size_t p = j.find("\"FIREFOX_ESR115\"");
+    if (p == std::string::npos || (p = j.find(':', p)) == std::string::npos || (p = j.find('"', p)) == std::string::npos)
+        return 0;
+    unsigned a = 0, b = 0, c = 0;
+    if (sscanf(j.c_str() + p + 1, "%u.%u.%u", &a, &b, &c) < 2 || a != 115 || b > 999 || c > 999) return 0;
+    return ((ULONGLONG)a << 48) | ((ULONGLONG)b << 32) | ((ULONGLONG)c << 16);
+}
+static ULONGLONG LatestFirefox() {
+#ifdef KUR_TEST
+    const wchar_t* url = L"http://127.0.0.1:8099/firefox_versions.json";
+#else
+    const wchar_t* url = L"https://product-details.mozilla.org/1.0/firefox_versions.json";
+#endif
+    std::string s;
+    UserTls();
+    HINTERNET net = InternetOpenW(L"Erisim", INTERNET_OPEN_TYPE_PRECONFIG, nullptr, nullptr, 0);
+    DWORD ms = 15000, n = 0;
+    if (net) {
+        InternetSetOptionW(net, INTERNET_OPTION_CONNECT_TIMEOUT, &ms, sizeof(ms));
+        InternetSetOptionW(net, INTERNET_OPTION_RECEIVE_TIMEOUT, &ms, sizeof(ms));
+    }
+    HINTERNET h = net ? InternetOpenUrlW(net, url, nullptr, 0,
+                                         INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_NO_UI |
+                                             INTERNET_FLAG_NO_COOKIES, 0)
+                      : nullptr;
+    char b[4096];
+    while (h && s.size() < 65536 && InternetReadFile(h, b, sizeof(b), &n) && n) s.append(b, n);
+    if (h) InternetCloseHandle(h);
+    if (net) InternetCloseHandle(net);
+    return ParseEsr(s);
+}
+// Eksik veya eski paketler. Windows 7'de sürümü hâlâ değişen tek program Firefox'tur, diğerlerinin son sürümü sabittir.
+static DWORD FindUpdates() {
+    ULONGLONG v = LatestFirefox();
+    g_sh->ffMin = v;
+    DWORD m = 0;
+    for (int i = 0; i < PKG_COUNT; i++)
+        if (!Installed(i)) m |= 1u << i;
+    return m;
+}
+static std::wstring UpdateList(DWORD m) {
+    std::wstring r;
+    for (int i = 0; i < PKG_COUNT; i++) {
+        if (!(m & (1u << i))) continue;
+        bool old = (i == FIREFOX && !FirefoxDir().empty()) || (i == CHROME && !ChromePath().empty());
+        r += std::wstring(L"•  ") + LABEL[i] + (old ? L" (eski sürüm)" : L" (eksik)") + L"\n";
+    }
+    return r;
 }
 
 // ---------- PC raporu ----------

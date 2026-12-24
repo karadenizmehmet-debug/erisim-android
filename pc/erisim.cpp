@@ -17,10 +17,11 @@ using std::min;
 #include "limiter.h"
 #include "setup7.h"
 #include "drivers.h"
+#include "version.h"
 using namespace Gdiplus;
 
 static const wchar_t* APP_NAME = L"Erişim";
-static const wchar_t* APP_VER = L"v1.18";
+static const wchar_t* APP_VER = L"v1.19";
 static const wchar_t* DOMAINS =
     L"scratch.mit.edu,github.com,github.io,githubusercontent.com,githubassets.com,"
     L"steampowered.com,steamcommunity.com,steamstatic.com,steamcontent.com,steamserver.net,"
@@ -52,7 +53,7 @@ static const wchar_t* PROFILE3 =
     L" --hostlist-domains=xboxlive.com,xboxservices.com,xboxab.com,playfabapi.com,playfab.com,xbox.com,gamepass.com,ecs.office.com";
 
 static const int W = 360, H = 640;  // istemci alanı (96 DPI)
-enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_APPS, BTN_BACK, BTN_ADDAPPS, BTN_CLOCK, BTN_SETUP, BTN_UPDATE, BTN_DRIVERS, BTN_RESCAN, BTN_DEVMGR, BTN_DOWNLOAD, BTN_REPORT, BTN_ROW0,
+enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_APPS, BTN_BACK, BTN_ADDAPPS, BTN_CLOCK, BTN_SETUP, BTN_UPDATE, BTN_DRIVERS, BTN_RESCAN, BTN_DEVMGR, BTN_DOWNLOAD, BTN_REPORT, BTN_NEWVER, BTN_ROW0,
        BTN_COUNT = BTN_ROW0 + setup7::COUNT };
 
 // 32 bit sürümde (Windows 7) winws2 yoktur, yalnızca internet uygulamaları bölümü çalışır.
@@ -95,10 +96,13 @@ static HFONT g_homeFont = nullptr;
 static HWND g_limEdit = nullptr;
 static HFONT g_limFont = nullptr;
 static std::wstring g_limText;  // kutudaki geçerli son değer, boş = sınırsız
-static double g_limit = 0;      // MB/sn, 0 = sınırsız
+static double g_limit = 0;      // Mbps (megabit/sn), 0 = sınırsız
 static bool g_limBad = false;   // kutuda geçersiz değer var
 static std::wstring g_limErr;
-static const double LIMIT_MIN = 0.1, LIMIT_MAX = 1000;
+static int g_newVer = 0;        // yayındaki daha yeni sürüm, yoksa 0
+static bool g_verBusy = false;  // sürüm kontrolü sürüyor
+static bool g_verAgain = false; // süren kontrol sonuç vermezse bir kez daha bakılacak
+static const double LIMIT_MIN = 0.5, LIMIT_MAX = 8000;
 
 struct Theme {
     Color bg, text, sub, chip, border, hover, accent, idle, danger;
@@ -191,7 +195,7 @@ static std::wstring CustomCsv() {
 }
 
 // "2", "2,5" veya "2.5" kabul eder. Boş ve 0 sınırsız demektir.
-static bool ParseLimit(std::wstring s, double& out) {
+static bool ParseLimit(std::wstring s, double& out, double lo = LIMIT_MIN) {
     size_t a = s.find_first_not_of(L" \t");
     if (a == std::wstring::npos) {
         out = 0;
@@ -203,17 +207,35 @@ static bool ParseLimit(std::wstring s, double& out) {
     wchar_t* end = nullptr;
     double v = wcstod(s.c_str(), &end);
     if (end == s.c_str() || *end) return false;
-    if (v != 0 && (v < LIMIT_MIN || v > LIMIT_MAX)) return false;
+    if (v != 0 && (v < lo || v > LIMIT_MAX)) return false;
     out = v;
     return true;
+}
+static const wchar_t* LIMIT_VAL = L"LimitMbps";
+static void SaveLimit() {
+    RegSetKeyValueW(HKEY_CURRENT_USER, REG_KEY, LIMIT_VAL, REG_SZ, g_limText.c_str(),
+                    (DWORD)((g_limText.size() + 1) * sizeof(wchar_t)));
 }
 static void LoadLimit() {
     wchar_t buf[32];
     DWORD sz = sizeof(buf);
-    if (RegGetValueW(HKEY_CURRENT_USER, REG_KEY, L"Limit", RRF_RT_REG_SZ, nullptr, buf, &sz) ==
-            ERROR_SUCCESS &&
-        ParseLimit(buf, g_limit))
-        g_limText = buf;
+    if (RegGetValueW(HKEY_CURRENT_USER, REG_KEY, LIMIT_VAL, RRF_RT_REG_SZ, nullptr, buf, &sz) ==
+        ERROR_SUCCESS) {
+        if (ParseLimit(buf, g_limit)) g_limText = buf;
+        return;
+    }
+    // v1.18 ve öncesi değeri MB/sn olarak "Limit" adıyla saklardı. Hız aynı kalsın diye 8 ile çarpılır.
+    sz = sizeof(buf);
+    double mb = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, REG_KEY, L"Limit", RRF_RT_REG_SZ, nullptr, buf, &sz) !=
+            ERROR_SUCCESS ||
+        !ParseLimit(std::wstring(buf), mb, 0.1) || mb <= 0)
+        return;
+    g_limit = min(mb * 8, LIMIT_MAX);
+    swprintf(buf, 32, L"%.6g", g_limit);
+    g_limText = buf;
+    std::replace(g_limText.begin(), g_limText.end(), L'.', L',');
+    SaveLimit();
 }
 
 static void SaveTheme() {
@@ -257,7 +279,7 @@ static void RemoveDriverService() {
 
 // Sınır yalnızca araç açıkken geçerlidir.
 static void ApplyLimit() {
-    DWORD e = limiter::Apply(g_bin, Active() ? g_limit : 0);
+    DWORD e = limiter::Apply(g_bin, Active() ? g_limit / 8 : 0);  // limiter MB/sn ister
     g_limErr = e ? L"Hız sınırı uygulanamadı (hata " + std::to_wstring(e) + L")" : L"";
 }
 
@@ -282,11 +304,22 @@ static const Embedded FILES[] = {
     {107, L"lua\\auto.lua"},
 };
 
+// Dosya gömülü içerikle birebir aynı mı? Yalnızca boyuta bakmak yetmez, dosya yönetici yetkisiyle çalışıyor.
+static bool SameContent(const std::wstring& path, const void* data, DWORD size) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER len{};
+    bool same = GetFileSizeEx(f, &len) && len.QuadPart == size;
+    if (same) {
+        std::vector<BYTE> b(size);
+        DWORD n = 0;
+        same = ReadFile(f, b.data(), size, &n, nullptr) && n == size && memcmp(b.data(), data, size) == 0;
+    }
+    CloseHandle(f);
+    return same;
+}
 static bool WriteIfChanged(const std::wstring& path, const void* data, DWORD size) {
-    WIN32_FILE_ATTRIBUTE_DATA fa;
-    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa) && fa.nFileSizeHigh == 0 &&
-        fa.nFileSizeLow == size)
-        return true;
+    if (SameContent(path, data, size)) return true;
     HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
@@ -296,10 +329,16 @@ static bool WriteIfChanged(const std::wstring& path, const void* data, DWORD siz
     return ok;
 }
 
+// Program Files altına yalnızca yönetici yazabilir. Eski sürümler LOCALAPPDATA kullanıyordu, orası herkese açıktı.
+static std::wstring BaseDir() {
+    wchar_t b[MAX_PATH];
+    if (SHGetFolderPathW(nullptr, CSIDL_PROGRAM_FILES, nullptr, 0, b) != S_OK) return L"";
+    return std::wstring(b) + L"\\Erisim";
+}
+
 static bool ExtractFiles() {
-    wchar_t base[MAX_PATH];
-    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH)) return false;
-    std::wstring dir = std::wstring(base) + L"\\Erisim";
+    std::wstring dir = BaseDir();
+    if (dir.empty()) return false;
     CreateDirectoryW(dir.c_str(), nullptr);
     dir += std::wstring(L"\\") + APP_VER;
     CreateDirectoryW(dir.c_str(), nullptr);
@@ -315,39 +354,97 @@ static bool ExtractFiles() {
     return true;
 }
 
-// Defender istisnasını yalnızca kendi klasörümüz için ekle (bir kez)
+// Eski sürüm klasörlerini siler. Yalnızca bizim koyduğumuz dosyalara dokunur, klasör boşalmazsa kalır.
+// Bağlantı (junction) olan klasörler atlanır, böylece silme başka bir yere yönlendirilemez.
+static void RemoveOldVersions(const std::wstring& base) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((base + L"\\v*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        std::wstring d = base + L"\\" + fd.cFileName;
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+            _wcsicmp(d.c_str(), g_bin) == 0)
+            continue;
+        DWORD lua = GetFileAttributesW((d + L"\\lua").c_str());
+        if (lua != INVALID_FILE_ATTRIBUTES && (lua & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        for (const Embedded& e : FILES) DeleteFileW((d + L"\\" + e.name).c_str());
+        RemoveDirectoryW((d + L"\\lua").c_str());
+        RemoveDirectoryW(d.c_str());
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+static void CleanOld() {
+    RemoveOldVersions(BaseDir());
+    wchar_t b[MAX_PATH];
+    if (GetEnvironmentVariableW(L"LOCALAPPDATA", b, MAX_PATH)) RemoveOldVersions(std::wstring(b) + L"\\Erisim");
+}
+
+// Defender istisnasını yalnızca korumalı klasörümüz için ekle ve eski sürümlerin istisnalarını sil.
+// Klasör sürümden bağımsızdır, bu yüzden bir kez yeter. Komut başarısızsa sonraki açılışta yeniden denenir.
 static void AddDefenderExclusion() {
     DWORD done = 0, sz = sizeof(done);
     if (RegGetValueW(HKEY_CURRENT_USER, REG_KEY, L"Excluded", RRF_RT_REG_DWORD, nullptr, &done,
                      &sz) == ERROR_SUCCESS &&
-        done)
+        done >= 2)
         return;
-    if (!g_bin[0]) return;
-    std::wstring ps = L"powershell -NoProfile -WindowStyle Hidden -Command "
-                      L"\"Add-MpPreference -ExclusionPath '" +
-                      std::wstring(g_bin) + L"'\"";
+    std::wstring ps = setup7::Sys(L"WindowsPowerShell\\v1.0\\powershell.exe");
+    std::wstring cmd = L"\"" + ps + L"\" -NoProfile -WindowStyle Hidden -Command "
+                       L"\"$ErrorActionPreference='Stop'; try { "
+                       L"Add-MpPreference -ExclusionPath (Join-Path $env:ProgramFiles 'Erisim'); "
+                       L"$o=@((Get-MpPreference).ExclusionPath | Where-Object { $_ -like (Join-Path $env:LOCALAPPDATA 'Erisim\\v*') }); "
+                       L"if ($o.Count) { Remove-MpPreference -ExclusionPath $o }; exit 0 } catch { exit 1 }\"";
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    std::wstring cmd = ps;
-    if (CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
-                       nullptr, &si, &pi)) {
-        WaitForSingleObject(pi.hProcess, 15000);
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        DWORD v = 1;
-        RegSetKeyValueW(HKEY_CURRENT_USER, REG_KEY, L"Excluded", REG_DWORD, &v, sizeof(v));
+    if (!CreateProcessW(ps.c_str(), &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                        nullptr, &si, &pi))
+        return;
+    DWORD code = 1;
+    if (WaitForSingleObject(pi.hProcess, 15000) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (code) return;
+    DWORD v = 2;
+    RegSetKeyValueW(HKEY_CURRENT_USER, REG_KEY, L"Excluded", REG_DWORD, &v, sizeof(v));
+}
+
+// ---------- sürüm kontrolü ----------
+static const UINT WM_NEWVER = WM_APP + 11;
+static DWORD WINAPI VersionThread(void* delay) {
+    Sleep((DWORD)(DWORD_PTR)delay);
+    PostMessageW(g_hwnd, WM_NEWVER, version::Latest(), 0);
+    return 0;
+}
+static void CheckVersion(DWORD delay) {
+    if (g_newVer) return;
+    if (g_verBusy) {
+        g_verAgain = true;
+        return;
     }
+    HANDLE t = CreateThread(nullptr, 0, VersionThread, (void*)(DWORD_PTR)delay, 0, nullptr);
+    if (!t) return;
+    CloseHandle(t);
+    g_verBusy = true;
+}
+// Evet denirse indirme tarayıcıda başlar. explorer.exe tarayıcıyı yönetici yetkisi olmadan açar.
+static bool OfferVersion() {
+    if (!g_newVer) return false;
+    std::wstring q = L"Erişim " + version::Text(g_newVer) + L" yayınlandı. Sendeki sürüm: " + APP_VER +
+                     L"\n\nŞimdi indirilsin mi?\nİndikten sonra bu pencereyi kapat ve yeni dosyayı eskisinin üzerine koy.";
+    if (MessageBoxW(g_hwnd, q.c_str(), APP_NAME, MB_YESNO | MB_ICONINFORMATION) != IDYES) return false;
+    ShellExecuteW(g_hwnd, L"open", L"explorer.exe", version::EXE_URL, nullptr, SW_SHOWNORMAL);
+    return true;
 }
 
 static void StartBypass() {
     StopBypass();
     bool first = !g_bin[0];
+    if (first) AddDefenderExclusion();
     if (first && !ExtractFiles()) {
         g_err = L"Dosyalar açılamadı (" + std::to_wstring(GetLastError()) + L")";
         return;
     }
-    if (first) AddDefenderExclusion();
+    if (first) CleanOld();
     std::wstring exe = std::wstring(g_bin) + L"\\winws2.exe";
     std::wstring pre = L"lua/";
     std::wstring lua = L" --lua-init=@" + pre + L"lib.lua --lua-init=@" + pre +
@@ -368,6 +465,7 @@ static void StartBypass() {
     g_proc = pi.hProcess;
     g_err.clear();
     ApplyLimit();
+    CheckVersion(3000);  // GitHub okul ağında ancak erişim açılınca görülebilir
 }
 
 // Süreç kendiliğinden kapandıysa durumu güncelle
@@ -657,6 +755,16 @@ static void Paint(HDC hdc) {
     Text(g, APP_VER, RectF(S(20) + tm.Width + S(2), S(15), S(60), S(36)), 12, FontStyleRegular,
          t.sub, StringAlignmentNear);
 
+    if (g_newVer) {  // yeni sürüm rozeti
+        std::wstring n = version::Text(g_newVer) + L" çıktı";
+        Font nf(L"Segoe UI", S(12), FontStyleRegular, UnitPixel);
+        RectF m;
+        g.MeasureString(n.c_str(), -1, &nf, PointF(0, 0), &m);
+        g_btn[BTN_NEWVER] = RectF(S(20) + tm.Width + S(44), S(21), m.Width + S(10), S(24));
+        FillRound(g, g_btn[BTN_NEWVER], S(12), t.accent);
+        Text(g, n.c_str(), g_btn[BTN_NEWVER], 12, FontStyleRegular, Color(255, 255, 255, 255));
+    }
+
     // Başlık düğmeleri: paylaş, gece/gündüz
     g_btn[BTN_THEME] = RectF(Wd - S(20 + 36), S(12), S(36), S(36));
     g_btn[BTN_SHARE] = RectF(Wd - S(20 + 36 + 6 + 36), S(12), S(36), S(36));
@@ -705,7 +813,7 @@ static void Paint(HDC hdc) {
                                   : L"Başlatmak için düğmeye bas";
     std::wstring limited;
     if (Active() && g_limit > 0) {
-        limited = L"Erişim açık, hız en fazla " + g_limText + L" MB/sn";
+        limited = L"Erişim açık, hız en fazla " + g_limText + L" Mbps";
         sub = limited.c_str();
     }
     Color subC = t.sub;
@@ -741,7 +849,7 @@ static void Paint(HDC hdc) {
     Text(g, L"Hız sınırı", RectF(S(40), S(332), S(76), S(36)), 14, FontStyleRegular, t.text,
          StringAlignmentNear);
     FillRound(g, RectF(S(118), S(334), S(72), S(32)), S(8), t.chip, g_limBad ? &t.danger : &t.border);
-    Text(g, g_limBad ? L"0,1 - 1000 arası yaz" : g_limit > 0 ? L"MB/sn" : L"MB/sn (sınırsız)",
+    Text(g, g_limBad ? L"0,5 - 8000 arası yaz" : g_limit > 0 ? L"Mbps" : L"Mbps (sınırsız)",
          RectF(S(196), S(332), S(156), S(36)), 13, FontStyleRegular, g_limBad ? t.danger : t.sub,
          StringAlignmentNear);
 
@@ -924,8 +1032,7 @@ static void CommitLimit() {
     if (!g_limBad && (g_limText != buf || !g_limErr.empty())) {
         g_limText = buf;
         g_limit = v;
-        RegSetKeyValueW(HKEY_CURRENT_USER, REG_KEY, L"Limit", REG_SZ, buf,
-                        (DWORD)((wcslen(buf) + 1) * sizeof(wchar_t)));
+        SaveLimit();
         ApplyLimit();
     }
     InvalidateRect(g_hwnd, nullptr, FALSE);
@@ -1240,6 +1347,10 @@ static void ShowDrivers(bool on) {
 }
 
 static void Click(int id) {
+    if (id == BTN_NEWVER) {
+        OfferVersion();
+        return;
+    }
     if (g_drv) {
         switch (id) {
             case BTN_BACK:
@@ -1293,12 +1404,16 @@ static void Click(int id) {
             ShowDrivers(true);
             break;
         case BTN_UPDATE:
+            if (OfferVersion()) break;
+            CheckVersion(0);
             CheckUpdates7();
             break;
         case BTN_SETUP:
-            if (HAS_BYPASS)
+            if (HAS_BYPASS) {
+                if (OfferVersion()) break;
+                CheckVersion(0);
                 CheckUpdates();
-            else
+            } else
                 ShowSetup(true);
             break;
         case BTN_APPS:
@@ -1344,6 +1459,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             ApplyTitleBar();
             SetTimer(h, 1, 700, nullptr);
             if (HAS_BYPASS) CreateLimit(h);
+            CheckVersion(0);
             return 0;
         case WM_COMMAND:
             if (LOWORD(wp) == ID_LIMIT && g_limEdit) {
@@ -1368,6 +1484,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             InvalidateRect(h, nullptr, FALSE);
             return 0;
         }
+        case WM_NEWVER:
+            g_verBusy = false;
+            if ((int)wp > version::Parse(std::string(APP_VER, APP_VER + wcslen(APP_VER)))) g_newVer = (int)wp;
+            if (!wp && g_verAgain) CheckVersion(0);
+            g_verAgain = false;
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
         case WM_UPDATES:
             UpdatesFound((DWORD)wp);
             return 0;

@@ -36,6 +36,11 @@ jobs:
             erisim.cpp sqlite32.o app32.res -o Erisim-32bit.exe \
             -lgdiplus -ldwmapi -lshell32 -ladvapi32 -luser32 -lgdi32 -lole32 -lwininet -lwintrust -lcrypt32 -lversion -luuid -lpowrprof -lsetupapi -lcfgmgr32
 
+      - name: Sürüm dosyası
+        run: |
+          grep -oP 'APP_VER = L"v\K[0-9]+\.[0-9]+' erisim.cpp > surum.txt
+          grep -qxE '[0-9]+\.[0-9]+' surum.txt
+
       - name: Artifact yükle
         uses: actions/upload-artifact@v4
         with:
@@ -52,4 +57,5 @@ jobs:
             pc/Erisim.exe
             pc/Erisim-32bit.exe
             pc/Siteleri-Ekle.bat
-          body: "Erisim Windows EXE (v1.18). 64 bit Windows: Erisim.exe (guncelleme ve surucu kontrolu dahil). 32 bit Windows 7: Erisim-32bit.exe (Windows 7 kurulum, guncelleme, hizlandirma, suruculer, internet uygulamalari ve saat duzeltme)."
+            pc/surum.txt
+          body: "Erisim Windows EXE (v1.19). 64 bit Windows: Erisim.exe (guncelleme ve surucu kontrolu dahil). 32 bit Windows 7: Erisim-32bit.exe (Windows 7 kurulum, guncelleme, hizlandirma, suruculer, internet uygulamalari ve saat duzeltme)."

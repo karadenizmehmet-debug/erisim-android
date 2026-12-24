@@ -3,6 +3,7 @@
 #pragma once
 #include <windows.h>
 #include <sddl.h>
+#include <powrprof.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <softpub.h>
@@ -14,14 +15,15 @@
 
 namespace setup7 {
 
-enum Item { CERT, SHA2, VC, NET, DX, JAVA, FIREFOX, CHROME, PKG_COUNT, DEFBROWSER = PKG_COUNT, HOME, CLEAN, COUNT };
+enum Item { CERT, SHA2, VC, NET, DX, JAVA, FIREFOX, CHROME, PKG_COUNT, DEFBROWSER = PKG_COUNT, HOME, CLEAN, SPEED, COUNT };
 static const wchar_t* const LABEL[COUNT] = {
     L"Kök sertifikalar ve TLS 1.2", L"SHA-2 güncellemeleri", L"Visual C++ 2008-2022",
     L".NET Framework 4.8",          L"DirectX 9",            L"Java 8",
     L"Firefox ESR 115",             L"Chrome 109",           L"Chrome'u varsayılan yap",
-    L"Ana sayfa",                   L"Geçici dosyaları temizle"};
+    L"Ana sayfa",                   L"Geçici dosyaları temizle", L"Bilgisayarı hızlandır"};
 static const wchar_t* const DEFAULT_HOME = L"https://www.eba.gov.tr";
 static const DWORD ALL = (1u << COUNT) - 1, PACKAGES = (1u << PKG_COUNT) - 1;
+static const DWORD UNDO = 1u << COUNT;  // hızlandırmayı geri al (listede görünmez)
 
 enum State { IDLE, BUSY, DONE, FAILED };
 enum Exit { EXIT_OK = 0, EXIT_FAIL = 1, EXIT_CANCELLED = 4, EXIT_UNSUPPORTED = 5 };
@@ -303,7 +305,9 @@ static bool FileDone(const File& f) {
     }
 }
 static const DWORD ROOTS_VERSION = 20261130;  // gömülü sertifika listesinin tarihi
+static const wchar_t* const FAST = L"SOFTWARE\\MehmetKaradeniz\\Erisim\\Hizlandirma";
 static bool Installed(int i) {
+    if (i == SPEED) return RegDw(HKEY_LOCAL_MACHINE, FAST, L"Yapildi") && RegDw(HKEY_CURRENT_USER, FAST, L"Yapildi");
     if (i >= PKG_COUNT) return false;
     if (i == CERT && RegDw(HKEY_LOCAL_MACHINE, OWN, L"Sertifika") < ROOTS_VERSION) return false;
     for (const File& f : FILES)
@@ -776,6 +780,151 @@ static ULONGLONG Clean(std::wstring d) {
     return CleanDir(d, ft);
 }
 
+// ---------- hızlandırma ----------
+// Değişen her ayarın eski hâli FAST anahtarında saklanır, /hizlandir-geri hepsini geri yükler.
+static const wchar_t* const RUN = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run";
+static std::wstring FastKey(const wchar_t* sub) { return std::wstring(FAST) + L"\\" + sub; }
+static bool ReadRaw(HKEY root, const wchar_t* key, const wchar_t* val, DWORD& type, std::vector<BYTE>& d) {
+    HKEY k;
+    if (RegOpenKeyExW(root, key, 0, KEY_READ, &k) != ERROR_SUCCESS) return false;
+    DWORD n = 0;
+    bool ok = RegQueryValueExW(k, val, nullptr, &type, nullptr, &n) == ERROR_SUCCESS;
+    d.resize(n + 2);
+    ok = ok && RegQueryValueExW(k, val, nullptr, &type, d.data(), &n) == ERROR_SUCCESS;
+    RegCloseKey(k);
+    d.resize(ok ? n : 0);
+    return ok;
+}
+// Eski değeri bir kez saklar. Değer hiç yoksa REG_NONE yazılır, geri alırken silinir.
+static bool Backup(HKEY root, const wchar_t* key, const wchar_t* val) {
+    std::wstring name = std::wstring(key) + L"|" + val, bk = FastKey(L"Ayar");
+    DWORD t = REG_NONE;
+    std::vector<BYTE> d;
+    if (ReadRaw(root, bk.c_str(), name.c_str(), t, d)) return true;
+    t = REG_NONE;
+    if (!ReadRaw(root, key, val, t, d)) {
+        t = REG_NONE;
+        d.clear();
+    }
+    BYTE none = 0;
+    return RegSetKeyValueW(root, bk.c_str(), name.c_str(), t, d.empty() ? &none : d.data(), (DWORD)d.size()) == ERROR_SUCCESS;
+}
+static bool Tune(HKEY root, const wchar_t* key, const wchar_t* val, DWORD v) {
+    return Backup(root, key, val) && PutDw(root, key, val, v);
+}
+// Yalnızca bu listedeki programlar açılıştan çıkarılır. Sürücü, antivirüs, NetSupport listede yok.
+static bool Unneeded(std::wstring name, std::wstring cmd) {
+    static const wchar_t* const EXE[] = {
+        L"jusched.exe",      L"reader_sl.exe", L"adobearm.exe",  L"ituneshelper.exe", L"qttask.exe",
+        L"skype.exe",        L"steam.exe",     L"spotify.exe",   L"spotifywebhelper.exe", L"utorrent.exe",
+        L"bittorrent.exe",   L"onedrive.exe",  L"skydrive.exe",  L"ccleaner.exe",     L"ccleaner64.exe",
+        L"epicgameslauncher.exe", L"discord.exe", L"msnmsgr.exe", L"dtlite.exe",      L"realsched.exe",
+        L"winampa.exe",      L"googletoolbarnotifier.exe"};
+    CharLowerW(&name[0]);
+    CharLowerW(&cmd[0]);
+    if (name.compare(0, 22, L"googlechromeautolaunch") == 0) return true;
+    for (const wchar_t* e : EXE) {
+        size_t p = cmd.find(e);
+        if (p != std::wstring::npos && (p == 0 || wcschr(L"\\/\" ", cmd[p - 1]))) return true;
+    }
+    return false;
+}
+static std::vector<std::wstring> ValueNames(HKEY root, const wchar_t* key) {
+    std::vector<std::wstring> v;
+    HKEY k;
+    if (RegOpenKeyExW(root, key, 0, KEY_READ, &k) != ERROR_SUCCESS) return v;
+    std::vector<wchar_t> b(16384);
+    for (DWORD i = 0;; i++) {
+        DWORD n = (DWORD)b.size();
+        if (RegEnumValueW(k, i, b.data(), &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+        v.push_back(std::wstring(b.data(), n));
+    }
+    RegCloseKey(k);
+    return v;
+}
+static int TrimStartup(HKEY root) {
+    int count = 0;
+    std::wstring bk = FastKey(L"Run");
+    for (const std::wstring& name : ValueNames(root, RUN)) {
+        DWORD t = 0;
+        std::vector<BYTE> d;
+        if (name.empty() || !ReadRaw(root, RUN, name.c_str(), t, d) || (t != REG_SZ && t != REG_EXPAND_SZ)) continue;
+        std::wstring cmd((const wchar_t*)d.data(), d.size() / sizeof(wchar_t));
+        if (cmd.empty() || !Unneeded(name, cmd)) continue;
+        // Yedek yazılamadıysa silinmez.
+        if (RegSetKeyValueW(root, bk.c_str(), name.c_str(), t, d.data(), (DWORD)d.size()) == ERROR_SUCCESS &&
+            RegDeleteKeyValueW(root, RUN, name.c_str()) == ERROR_SUCCESS)
+            count++;
+    }
+    return count;
+}
+static bool RestoreAll(HKEY root) {
+    bool ok = true;
+    std::wstring run = FastKey(L"Run"), set = FastKey(L"Ayar");
+    DWORD t = 0;
+    std::vector<BYTE> d;
+    for (const std::wstring& n : ValueNames(root, run.c_str()))
+        ok = ReadRaw(root, run.c_str(), n.c_str(), t, d) &&
+             RegSetKeyValueW(root, RUN, n.c_str(), t, d.data(), (DWORD)d.size()) == ERROR_SUCCESS && ok;
+    for (const std::wstring& n : ValueNames(root, set.c_str())) {
+        size_t p = n.rfind(L'|');
+        if (p == std::wstring::npos || !ReadRaw(root, set.c_str(), n.c_str(), t, d)) continue;
+        std::wstring key = n.substr(0, p), val = n.substr(p + 1);
+        if (t == REG_NONE) {
+            LONG e = RegDeleteKeyValueW(root, key.c_str(), val.c_str());
+            ok = (e == ERROR_SUCCESS || e == ERROR_FILE_NOT_FOUND) && ok;
+        } else {
+            ok = RegSetKeyValueW(root, key.c_str(), val.c_str(), t, d.data(), (DWORD)d.size()) == ERROR_SUCCESS && ok;
+        }
+    }
+    if (ok) RegDeleteTreeW(root, FAST);  // hata varsa yedek kalır
+    return ok;
+}
+static const GUID HIGH_PERF = {0x8c5e7fda, 0xe8bf, 0x4a96, {0x9a, 0x85, 0xa6, 0xe2, 0x3a, 0x8c, 0x63, 0x5c}};
+static bool SpeedAdmin(int& count) {
+    count = TrimStartup(HKEY_LOCAL_MACHINE);
+    GUID* old = nullptr;
+    if (PowerGetActiveScheme(nullptr, &old) != ERROR_SUCCESS || !old) return false;
+    DWORD t = 0;
+    std::vector<BYTE> d;
+    bool ok = ReadRaw(HKEY_LOCAL_MACHINE, FAST, L"GucPlani", t, d) ||
+              RegSetKeyValueW(HKEY_LOCAL_MACHINE, FAST, L"GucPlani", REG_BINARY, old, sizeof(GUID)) == ERROR_SUCCESS;
+    LocalFree(old);
+    // Yalnızca her şey başarılıysa "yapıldı" sayılır.
+    return ok && PowerSetActiveScheme(nullptr, &HIGH_PERF) == ERROR_SUCCESS && PutDw(HKEY_LOCAL_MACHINE, FAST, L"Yapildi", 1);
+}
+static bool SpeedUser(int& count) {
+    const HKEY U = HKEY_CURRENT_USER;
+    const wchar_t* adv = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
+    const wchar_t* dwm = L"Software\\Microsoft\\Windows\\DWM";
+    PutDw(U, FAST, L"Yapildi", 1);
+    count = TrimStartup(U);
+    bool ok = Tune(U, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects", L"VisualFXSetting", 3);
+    ok = Tune(U, adv, L"TaskbarAnimations", 0) && ok;
+    ok = Tune(U, adv, L"ListviewShadow", 0) && ok;
+    ok = Tune(U, adv, L"ListviewAlphaSelect", 0) && ok;
+    ok = Tune(U, dwm, L"EnableAeroPeek", 0) && ok;
+    ok = Tune(U, dwm, L"ColorizationOpaqueBlend", 1) && ok;
+    // Aşağıdaki çağrılar bu iki değeri değiştirir. Yazı yumuşatma ve tema açık kalır.
+    ok = Backup(U, L"Control Panel\\Desktop", L"UserPreferencesMask") && ok;
+    ok = Backup(U, L"Control Panel\\Desktop\\WindowMetrics", L"MinAnimate") && ok;
+    if (!ok) return false;
+    ANIMATIONINFO a{sizeof(a), 0};
+    SystemParametersInfoW(SPI_SETANIMATION, sizeof(a), &a, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    for (UINT id : {SPI_SETCOMBOBOXANIMATION, SPI_SETLISTBOXSMOOTHSCROLLING, SPI_SETMENUANIMATION, SPI_SETTOOLTIPANIMATION,
+                    SPI_SETSELECTIONFADE, SPI_SETCLIENTAREAANIMATION, SPI_SETCURSORSHADOW, SPI_SETDROPSHADOW})
+        SystemParametersInfoW(id, 0, nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    return true;
+}
+static bool UndoAdmin() {
+    DWORD t = 0;
+    std::vector<BYTE> d;
+    bool ok = true;
+    if (ReadRaw(HKEY_LOCAL_MACHINE, FAST, L"GucPlani", t, d) && d.size() == sizeof(GUID))
+        ok = PowerSetActiveScheme(nullptr, (const GUID*)d.data()) == ERROR_SUCCESS;
+    return ok && RestoreAll(HKEY_LOCAL_MACHINE);
+}
+
 // Yönetici yetkisi isteyen bütün işler.
 static void AdminWork(DWORD mask, const std::wstring& src, const std::wstring& url) {
     Log(L"--- kurulum başladı, seçim " + std::to_wstring(mask));
@@ -819,6 +968,13 @@ static void AdminWork(DWORD mask, const std::wstring& src, const std::wstring& u
         ULONGLONG n = Clean(WinDir() + L"\\Temp");
         Set(CLEAN, BUSY, std::to_wstring((unsigned)(n >> 20)));
     }
+    if (mask & (1u << SPEED)) {
+        int n = 0;
+        bool ok = SpeedAdmin(n);
+        Set(SPEED, ok ? BUSY : FAILED, ok ? std::to_wstring(n) : L"güç planı ayarlanamadı");
+        Log(L"Hızlandırma: açılıştan " + std::to_wstring(n) + L" program çıkarıldı, güç planı " + (ok ? L"tamam" : L"ayarlanamadı"));
+    }
+    if (mask & UNDO) Set(SPEED, UndoAdmin() ? BUSY : FAILED, L"geri alınamadı");
     if (!tmp.empty()) RemoveTree(tmp);
     Log(L"--- kurulum bitti");
 }
@@ -844,6 +1000,16 @@ static void UserWork(DWORD mask, const std::wstring& url) {
         ULONGLONG n = GetTempPathW(MAX_PATH, t) ? Clean(t) : 0;
         unsigned mb = (unsigned)(n >> 20) + _wtoi(g_sh->text[CLEAN]);
         Set(CLEAN, DONE, std::to_wstring(mb) + L" MB silindi");
+    }
+    if (mask & (1u << SPEED)) {
+        int n = 0, m = _wtoi(g_sh->text[SPEED]);
+        bool ok = SpeedUser(n);
+        if (g_sh->state[SPEED] != FAILED)
+            Set(SPEED, ok ? DONE : FAILED, ok ? L"yapıldı, " + std::to_wstring(n + m) + L" program" : L"ayarlanamadı");
+    }
+    if (mask & UNDO) {
+        bool ok = RestoreAll(HKEY_CURRENT_USER) && g_sh->state[SPEED] != FAILED;
+        Set(SPEED, ok ? DONE : FAILED, ok ? L"geri alındı" : L"geri alınamadı");
     }
 }
 
@@ -882,6 +1048,7 @@ static HANDLE OpenShared(const std::wstring& name, bool create) {
     return m;
 }
 static int Result(DWORD mask) {
+    if ((mask & UNDO) && g_sh->state[SPEED] != DONE) return EXIT_FAIL;
     for (int i = 0; i < COUNT; i++)
         if ((mask & (1u << i)) && g_sh->state[i] != DONE) return EXIT_FAIL;
     return g_sh->reboot ? 3010 : EXIT_OK;
@@ -890,7 +1057,7 @@ static int Result(DWORD mask) {
 static int AdminMain(int argc, wchar_t** argv) {
     if (argc != 6 || !Elevated() || !Supported()) return EXIT_FAIL;
     std::wstring url = argv[4];
-    DWORD mask = wcstoul(argv[2], nullptr, 10) & ALL;
+    DWORD mask = wcstoul(argv[2], nullptr, 10) & (ALL | UNDO);
     if (!ValidUrl(url)) mask &= ~(1u << HOME);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (!OpenShared(argv[3], false)) return EXIT_FAIL;

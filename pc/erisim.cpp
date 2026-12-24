@@ -19,7 +19,7 @@ using std::min;
 using namespace Gdiplus;
 
 static const wchar_t* APP_NAME = L"Erişim";
-static const wchar_t* APP_VER = L"v1.14";
+static const wchar_t* APP_VER = L"v1.15";
 static const wchar_t* DOMAINS =
     L"scratch.mit.edu,github.com,github.io,githubusercontent.com,githubassets.com,"
     L"steampowered.com,steamcommunity.com,steamstatic.com,steamcontent.com,steamserver.net,"
@@ -452,7 +452,7 @@ static void Footer(Graphics& g, const Theme& t, REAL Wd) {
     Text(g, L"Saati düzelt", g_btn[BTN_CLOCK], 14, FontStyleRegular, t.text);
     g_btn[BTN_SETUP] = RectF(S(40), S(542), Wd - S(80), S(40));
     FillRound(g, g_btn[BTN_SETUP], S(12), g_hover == BTN_SETUP ? t.hover : t.chip, &t.border);
-    Text(g, L"Windows 7 kurulum", g_btn[BTN_SETUP], 14, FontStyleRegular, t.text);
+    Text(g, HAS_BYPASS ? L"Güncellemeleri kontrol et" : L"Windows 7 kurulum", g_btn[BTN_SETUP], 14, FontStyleRegular, t.text);
     Text(g, L"Mehmet Karadeniz, 2026-2027", RectF(0, S(596), Wd, S(24)), 11, FontStyleRegular,
          t.sub);
 }
@@ -1045,6 +1045,29 @@ static void SetupDone(int res, bool install) {
     InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 
+// Windows 10/11: Windows Update denetimini açar, kurulu programları winget ile listeler.
+// Hiçbir şey sormadan güncellenmez.
+static void CheckUpdates() {
+    ShellExecuteW(g_hwnd, L"open", L"explorer.exe", L"ms-settings:windowsupdate-action", nullptr, SW_SHOWNORMAL);
+    std::wstring cmd =
+        L"\"" + setup7::Sys(L"cmd.exe") + L"\" /v:on /c \"title Erişim - Güncellemeler & chcp 65001 >nul & "
+        L"where winget >nul 2>nul & if errorlevel 1 ("
+        L"echo winget bulunamadı. Microsoft Store'dan Uygulama Yükleyicisi'ni güncelle. & echo. & pause"
+        L") else ("
+        L"echo Güncellenebilir programlar aranıyor... & echo. & winget upgrade --source winget & echo. & "
+        L"set c=& set /p c=Hepsi güncellensin mi? Açık programlar kapanabilir. [E/H]: & "
+        L"(if /i !c!.==E. winget upgrade --all --source winget) & echo. & pause)\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE, nullptr, nullptr, &si, &pi)) {
+        MessageBoxW(g_hwnd, L"Güncelleme penceresi açılamadı.", APP_NAME, MB_ICONWARNING);
+        return;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+}
+
 static void Click(int id) {
     if (g_setup) {
         if (id >= BTN_ROW0) {
@@ -1072,7 +1095,10 @@ static void Click(int id) {
     }
     switch (id) {
         case BTN_SETUP:
-            ShowSetup(true);
+            if (HAS_BYPASS)
+                CheckUpdates();
+            else
+                ShowSetup(true);
             break;
         case BTN_APPS:
         case BTN_BACK:
@@ -1234,8 +1260,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR args, int show) {
         return clockfix::Run(nullptr, g_exe);
     }
 
-    {
-        // Sessiz çalışma: /indir, /kur [ana sayfa], /rapor. 0 başarı, 3010 yeniden başlatma gerekli.
+    if (!HAS_BYPASS) {
+        // Sessiz çalışma (yalnızca 32 bit sürüm): /indir, /kur [ana sayfa], /rapor. 0 başarı, 3010 yeniden başlatma gerekli.
         int n = 0;
         wchar_t** a = CommandLineToArgvW(GetCommandLineW(), &n);
         std::wstring c = n > 1 ? a[1] : L"";

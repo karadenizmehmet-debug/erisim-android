@@ -19,7 +19,7 @@ using std::min;
 using namespace Gdiplus;
 
 static const wchar_t* APP_NAME = L"Erişim";
-static const wchar_t* APP_VER = L"v1.16";
+static const wchar_t* APP_VER = L"v1.17";
 static const wchar_t* DOMAINS =
     L"scratch.mit.edu,github.com,github.io,githubusercontent.com,githubassets.com,"
     L"steampowered.com,steamcommunity.com,steamstatic.com,steamcontent.com,steamserver.net,"
@@ -51,7 +51,7 @@ static const wchar_t* PROFILE3 =
     L" --hostlist-domains=xboxlive.com,xboxservices.com,xboxab.com,playfabapi.com,playfab.com,xbox.com,gamepass.com,ecs.office.com";
 
 static const int W = 360, H = 640;  // istemci alanı (96 DPI)
-enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_APPS, BTN_BACK, BTN_ADDAPPS, BTN_CLOCK, BTN_SETUP, BTN_DOWNLOAD, BTN_REPORT, BTN_ROW0,
+enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_APPS, BTN_BACK, BTN_ADDAPPS, BTN_CLOCK, BTN_SETUP, BTN_UPDATE, BTN_DOWNLOAD, BTN_REPORT, BTN_ROW0,
        BTN_COUNT = BTN_ROW0 + setup7::COUNT };
 
 // 32 bit sürümde (Windows 7) winws2 yoktur, yalnızca internet uygulamaları bölümü çalışır.
@@ -77,6 +77,7 @@ static bool g_apps = !HAS_BYPASS;  // internet uygulamaları bölümü açık
 static std::wstring g_appsMsg;
 static bool g_appsOk = false;
 static bool g_setup = false;                   // Windows 7 kurulum bölümü açık
+static bool g_checking = false;                // güncelleme kontrolü sürüyor
 static bool g_can = false;                     // bu PC'ye kurulabilir (Windows 7 SP1, 32 bit)
 static DWORD g_sel = 0;                        // işaretli satırlar
 static volatile LONG g_work = 0;               // indirme veya kurulum sürüyor
@@ -447,7 +448,13 @@ static void Chip(Graphics& g, const Theme& t, REAL cx, REAL y, const wchar_t* la
 }
 
 static void Footer(Graphics& g, const Theme& t, REAL Wd) {
-    g_btn[BTN_CLOCK] = RectF(S(40), S(494), Wd - S(80), S(40));
+    REAL half = (Wd - S(88)) / 2;
+    if (!HAS_BYPASS) {
+        g_btn[BTN_UPDATE] = RectF(S(48) + half, S(494), half, S(40));
+        FillRound(g, g_btn[BTN_UPDATE], S(12), g_hover == BTN_UPDATE ? t.hover : t.chip, &t.border);
+        Text(g, g_checking ? L"Bakılıyor..." : L"Güncellemeler", g_btn[BTN_UPDATE], 14, FontStyleRegular, g_checking ? t.sub : t.text);
+    }
+    g_btn[BTN_CLOCK] = RectF(S(40), S(494), HAS_BYPASS ? Wd - S(80) : half, S(40));
     FillRound(g, g_btn[BTN_CLOCK], S(12), g_hover == BTN_CLOCK ? t.hover : t.chip, &t.border);
     Text(g, L"Saati düzelt", g_btn[BTN_CLOCK], 14, FontStyleRegular, t.text);
     g_btn[BTN_SETUP] = RectF(S(40), S(542), Wd - S(80), S(40));
@@ -1045,6 +1052,50 @@ static void SetupDone(int res, bool install) {
     InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 
+// Windows 7: eksik veya eski paketleri bulur, onayla kurulum bölümünden günceller.
+static const UINT WM_UPDATES = WM_APP + 8;
+static DWORD WINAPI UpdateThread(void*) {
+    DWORD m = setup7::FindUpdates();
+    PostMessageW(g_hwnd, WM_UPDATES, m, 0);
+    return 0;
+}
+static void CheckUpdates7() {
+    if (g_work || g_checking) return;
+    if (!setup7::Supported()) {
+        MessageBoxW(g_hwnd, L"Bu kontrol yalnızca Windows 7 SP1 (32 bit) içindir.", APP_NAME, MB_ICONINFORMATION);
+        return;
+    }
+    HANDLE t = CreateThread(nullptr, 0, UpdateThread, nullptr, 0, nullptr);
+    if (!t) return;
+    CloseHandle(t);
+    g_checking = true;
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+static void OpenWindowsUpdate() {
+    ShellExecuteW(g_hwnd, L"open", setup7::Sys(L"control.exe").c_str(), L"/name Microsoft.WindowsUpdate", nullptr, SW_SHOWNORMAL);
+}
+static void UpdatesFound(DWORD m) {
+    using namespace setup7;
+    g_checking = false;
+    InvalidateRect(g_hwnd, nullptr, FALSE);
+    if (g_work) return;
+    std::wstring note = g_sh->ffMin ? L"" : L"\n\nFirefox'un son sürümüne bakılamadı, internet bağlantısını kontrol et.";
+    if (!m) {
+        if (MessageBoxW(g_hwnd, (L"Programlar güncel." + note + L"\n\nWindows Update ekranı açılsın mı?").c_str(), APP_NAME,
+                        MB_YESNO | MB_ICONINFORMATION) == IDYES)
+            OpenWindowsUpdate();
+        return;
+    }
+    std::wstring q = L"Güncellenecek veya kurulacaklar:\n\n" + UpdateList(m) + note +
+                     L"\nEvet: şimdi kur (açık tarayıcıları önce kapat)\nHayır: yalnızca Windows Update ekranını aç";
+    int a = MessageBoxW(g_hwnd, q.c_str(), APP_NAME, MB_YESNOCANCEL | MB_ICONQUESTION);
+    if (a == IDNO) OpenWindowsUpdate();
+    if (a != IDYES) return;
+    ShowSetup(true);
+    g_sel = m;
+    StartSetup(true);
+}
+
 // Windows 10/11: Windows Update denetimini açar, kurulu programları winget ile listeler.
 // Hiçbir şey sormadan güncellenmez.
 static void CheckUpdates() {
@@ -1094,6 +1145,9 @@ static void Click(int id) {
         }
     }
     switch (id) {
+        case BTN_UPDATE:
+            CheckUpdates7();
+            break;
         case BTN_SETUP:
             if (HAS_BYPASS)
                 CheckUpdates();
@@ -1149,6 +1203,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                 if (HIWORD(wp) == EN_CHANGE) SetTimer(h, TIMER_LIMIT, 700, nullptr);
                 if (HIWORD(wp) == EN_KILLFOCUS) CommitLimit();
             }
+            return 0;
+        case WM_UPDATES:
+            UpdatesFound((DWORD)wp);
             return 0;
         case setup7::WM_SETUP:
             if (wp) SetupDone((int)wp - 1, lp != 0);
@@ -1262,13 +1319,19 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR args, int show) {
 
     if (!HAS_BYPASS) {
         // Sessiz çalışma (yalnızca 32 bit sürüm): /indir, /kur [ana sayfa], /rapor,
-        // /hizlandir, /hizlandir-geri. 0 başarı, 3010 yeniden başlatma gerekli.
+        // /guncelle, /hizlandir, /hizlandir-geri. 0 başarı, 3010 yeniden başlatma gerekli.
         int n = 0;
         wchar_t** a = CommandLineToArgvW(GetCommandLineW(), &n);
         std::wstring c = n > 1 ? a[1] : L"";
         if (c == L"/kur-yonetici") return setup7::AdminMain(n, a);
         if (c == L"/indir") return setup7::Download(setup7::PACKAGES, setup7::PackDir()) ? 0 : 1;
         if (c == L"/rapor") return setup7::SaveReport().empty() ? 1 : 0;
+        if (c == L"/guncelle") {
+            if (!setup7::Supported()) return setup7::EXIT_UNSUPPORTED;
+            DWORD m = setup7::FindUpdates();
+            if (!setup7::g_sh->ffMin && !m) return setup7::EXIT_FAIL;  // sürüme bakılamadı
+            return m ? setup7::Install(nullptr, m, setup7::DEFAULT_HOME) : 0;
+        }
         if (c == L"/hizlandir" || c == L"/hizlandir-geri")
             return setup7::Install(nullptr, c == L"/hizlandir" ? 1u << setup7::SPEED : setup7::UNDO, setup7::DEFAULT_HOME);
         if (c == L"/kur") {

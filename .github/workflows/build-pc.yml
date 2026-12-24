@@ -52,4 +52,4 @@ jobs:
             pc/Erisim.exe
             pc/Erisim-32bit.exe
             pc/Siteleri-Ekle.bat
-          body: "Erisim Windows EXE (v1.16). 64 bit Windows: Erisim.exe (guncelleme kontrolu dahil). 32 bit Windows 7: Erisim-32bit.exe (Windows 7 kurulum, hizlandirma, internet uygulamalari ve saat duzeltme)."
+          body: "Erisim Windows EXE (v1.17). 64 bit Windows: Erisim.exe (guncelleme kontrolu dahil). 32 bit Windows 7: Erisim-32bit.exe (Windows 7 kurulum, guncelleme, hizlandirma, internet uygulamalari ve saat duzeltme)."

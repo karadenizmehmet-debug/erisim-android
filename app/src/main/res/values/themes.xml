@@ -1,16 +1,41 @@
 <resources>
-    <!-- Base application theme. -->
+    <!-- Ayarlar ekranı -->
     <style name="Theme.ByeDPI" parent="Theme.MaterialComponents.DayNight.DarkActionBar">
-        <!-- Primary brand color. -->
-        <item name="colorPrimary">#5976DF</item>
-        <item name="colorPrimaryVariant">#3C52A3</item>
+        <item name="colorPrimary">@color/vurgu</item>
+        <item name="colorPrimaryVariant">@color/vurgu</item>
         <item name="colorOnPrimary">@color/white</item>
-        <!-- Secondary brand color. -->
-        <item name="colorSecondary">#5976DF</item>
-        <item name="colorSecondaryVariant">#3C52A3</item>
+        <item name="colorSecondary">@color/vurgu</item>
+        <item name="colorSecondaryVariant">@color/vurgu</item>
         <item name="colorOnSecondary">@color/white</item>
-        <!-- Status bar color. -->
-        <item name="android:statusBarColor">?attr/colorPrimaryVariant</item>
-        <!-- Customize your theme here. -->
+        <item name="colorSurface">@color/kart</item>
+        <item name="textAppearanceButton">@style/Yazi.Dugme</item>
+        <item name="textAppearanceSubtitle1">@style/Yazi.Baslik</item>
+        <item name="android:colorBackground">@color/zemin</item>
+        <item name="android:windowBackground">@color/zemin</item>
+        <item name="android:statusBarColor">@color/vurgu</item>
+    </style>
+
+    <!-- Ana ekran kendi başlığını çizer -->
+    <style name="Theme.Erisim.Ana" parent="Theme.ByeDPI">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:navigationBarColor">@color/alt_cubuk</item>
+        <item name="shapeAppearanceMediumComponent">@style/Sekil.Kart</item>
+        <item name="android:statusBarColor">@color/ust_cubuk</item>
+    </style>
+
+    <style name="Yazi.Dugme" parent="TextAppearance.MaterialComponents.Button">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+
+    <style name="Yazi.Baslik" parent="TextAppearance.MaterialComponents.Subtitle1">
+        <item name="android:textSize">19sp</item>
+    </style>
+
+    <style name="Sekil.Kart" parent="ShapeAppearance.MaterialComponents.MediumComponent">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">22dp</item>
     </style>
 </resources>

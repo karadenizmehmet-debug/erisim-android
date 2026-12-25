@@ -3,6 +3,7 @@ name: APK derle
 on:
   push:
     branches: [ main, master ]
+    paths-ignore: ['**.md', 'LICENSE', 'pc/**', '.github/workflows/build-pc.yml']
   workflow_dispatch:
 
 permissions:
@@ -26,6 +27,9 @@ jobs:
       - name: Gradle hazırla
         uses: gradle/actions/setup-gradle@v3
 
+      - name: Sürüm kodunu belirle
+        run: echo "SURUM_KODU=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+
       - name: APK derle (debug)
         run: |
           chmod +x ./gradlew
@@ -35,6 +39,8 @@ jobs:
         run: |
           mkdir -p out
           cp app/build/outputs/apk/debug/*.apk out/Erisim.apk
+          AD=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          bash .github/araclar/surum-yaz.sh out/Erisim.apk "$AD" "$SURUM_KODU" out/surum.json
 
       - name: APK'yı Actions çıktısına yükle
         uses: actions/upload-artifact@v4
@@ -48,5 +54,7 @@ jobs:
         with:
           tag_name: latest
           name: Erişim son sürüm
-          files: out/Erisim.apk
+          files: |
+            out/Erisim.apk
+            out/surum.json
           body: "Erişim Android APK. Telefona kurmak için Erisim.apk dosyasini indir."

@@ -17,6 +17,8 @@
     <style name="Theme.Erisim.Ana" parent="Theme.ByeDPI">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
+        <item name="android:navigationBarColor">@color/alt_cubuk</item>
+        <item name="shapeAppearanceMediumComponent">@style/Sekil.Kart</item>
         <item name="android:statusBarColor">@color/zemin</item>
     </style>
 </resources>

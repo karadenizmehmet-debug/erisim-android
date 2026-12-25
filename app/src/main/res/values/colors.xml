@@ -12,4 +12,6 @@
     <color name="acik">#1FA85C</color>
     <!-- Android 6 öncesi koyu durum simgesi çizemez; o yüzden çubuk koyu -->
     <color name="ust_cubuk">#127A43</color>
+    <!-- Android 8 öncesi koyu gezinme simgesi çizemez -->
+    <color name="alt_cubuk">#FF000000</color>
 </resources>

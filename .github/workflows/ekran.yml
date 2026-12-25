@@ -35,7 +35,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 .github/araclar/ekran.py 'kur=app/build/outputs/apk/debug/app-debug.apk' 'ac=tr.karadenizmehmet.erisim/io.github.dovecoteescapee.byedpi.activities.MainActivity' 'cek=1' 'tik=Gece veya' 'cek=2-tema' 'tik=Bağlan' 'bekle=3' 'cek=3-vpn' 'tik=OK' 'bekle=3' 'cek=4-bagli' 'tik=Bağlantıyı kes' 'tik=Site ekle' 'cek=5-ekle' 'sh=input keyevent 4' 'sh=input keyevent 4' 'tik=Ayarlar' 'cek=6-ayarlar' 'agac=agac' > ekran/telefon.log 2>&1
+          script: python3 .github/araclar/ekran.py 'kur=app/build/outputs/apk/debug/app-debug.apk' 'ac=tr.karadenizmehmet.erisim/io.github.dovecoteescapee.byedpi.activities.MainActivity' 'cek=1' 'tik=Gece veya' 'cek=2-tema' 'tik=Bağlan' 'bekle=3' 'cek=3-vpn' 'tik=OK' 'bekle=3' 'cek=4-bagli' 'tik=Bağlantıyı kes' 'tik=Site ekle' 'cek=5-ekle' 'tik=Vazgeç' 'tik=Sil' 'cek=5b-sil' 'tik=Ayarlar' 'cek=6-ayarlar' 'agac=agac' > ekran/telefon.log 2>&1
       - name: sonucu gonder
         if: always()
         run: |

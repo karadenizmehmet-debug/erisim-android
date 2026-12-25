@@ -19,6 +19,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -69,12 +70,13 @@ public final class Guncelleyici {
         @Override
         public void onReceive(Context c, Intent i) {
             int d = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+            Log.i("Guncelleyici", "kurulum sonucu " + d + " " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
             if (d == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 Intent onay = onayEkrani(i);
                 try {
                     if (onay == null) throw new IllegalStateException("onay ekranı yok");
                     ekran.startActivity(onay);
-                    bildir(Asama.HAZIR, "Açılan pencerede Güncelle'yi seç", 100);
+                    bildir(Asama.HAZIR, "Kurulumu açılan pencerede onayla", 100);
                 } catch (Exception e) {
                     bildir(Asama.HATA, "Kurulum ekranı açılamadı", 0);
                 }
@@ -114,6 +116,8 @@ public final class Guncelleyici {
             iznePenceresi = false;
             if (izinVar()) { kur(); return; }
         }
+        // Onay penceresi kapatılıp dönüldüyse yönergeyi yeniden yaz
+        if (asama == Asama.HAZIR) bildir(Asama.HAZIR, "Sürüm " + yeniAd + " hazır", 100);
         if (asama == Asama.YOK || asama == Asama.GUNCEL || asama == Asama.HATA) denetle(false);
     }
 
@@ -340,6 +344,7 @@ public final class Guncelleyici {
     private void bildir(Asama a, String m, int y) {
         if (kapali) return;
         asama = a;
+        if (a != Asama.INIYOR) Log.i("Guncelleyici", a + ": " + m);
         dinleyici.degisti(a, m, y);
     }
 }

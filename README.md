@@ -95,3 +95,7 @@ To build the application:
    ./gradlew assembleRelease
    ```
 3. The APK will be in `app/build/outputs/apk/release/`
+
+## Erişim (bu çatallama)
+
+Uygulama açılınca yeni sürüme kendisi bakar, APK'yı indirir ve **Güncelle** düğmesini gösterir. CI her derlemede sürüm kodunu artırır; `latest` Release'inde `Erisim.apk` ile `surum.json` durur. İmza: `app/erisim.keystore`.

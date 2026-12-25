@@ -3,7 +3,10 @@ import subprocess as s, sys, time, re, os, xml.etree.ElementTree as T
 os.makedirs('ekran',exist_ok=True)
 def adb(*a,**k): return s.run(['adb',*a],capture_output=True,timeout=120,**k).stdout
 def sh(c): return adb('shell',c).decode(errors='ignore')
-def cek(ad): time.sleep(1.5); open(f'ekran/{ad}.png','wb').write(adb('exec-out','screencap','-p'))
+def cek(ad):
+    if bul("isn't responding"):
+        w=bul('Wait'); w and sh(f'input tap {w[0]} {w[1]}')
+    time.sleep(1.5); open(f'ekran/{ad}.png','wb').write(adb('exec-out','screencap','-p'))
 def agac():
     for _ in range(4):
         sh('uiautomator dump /sdcard/u.xml'); x=adb('exec-out','cat','/sdcard/u.xml')
@@ -17,6 +20,8 @@ def bul(m):
         if m in (n.get('text') or '') or m in (n.get('content-desc') or ''):
             b=list(map(int,re.findall(r'\d+',n.get('bounds')))); return (b[0]+b[2])//2,(b[1]+b[3])//2
 def tik(m):
+    if bul("isn't responding"):
+        w=bul('Wait'); w and sh(f'input tap {w[0]} {w[1]}'); time.sleep(3)
     k=bul(m); print('tik',m,k,flush=True)
     if k: sh(f'input tap {k[0]} {k[1]}')
     time.sleep(1.5); return bool(k)

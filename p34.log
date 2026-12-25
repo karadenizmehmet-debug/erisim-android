@@ -1,0 +1,47 @@
+>> kur=app/build/outputs/apk/debug/app-debug.apk
+CompletedProcess(args=['adb', 'install', '-r', '-g', 'app/build/outputs/apk/debug/app-debug.apk'], returncode=0, stdout='Performing Streamed Install\nSuccess\n', stderr='')
+>> sh=appops set tr.karadenizmehmet.erisim REQUEST_INSTALL_PACKAGES allow
+
+>> sh=dumpsys package tr.karadenizmehmet.erisim | grep versionCode
+    versionCode=1000 minSdk=21 targetSdk=34
+
+>> ac=tr.karadenizmehmet.erisim/io.github.dovecoteescapee.byedpi.activities.MainActivity
+Starting: Intent { cmp=tr.karadenizmehmet.erisim/io.github.dovecoteescapee.byedpi.activities.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: tr.karadenizmehmet.erisim/io.github.dovecoteescapee.byedpi.activities.MainActivity
+TotalTime: 5246
+WaitTime: 5270
+Complete
+
+>> bekle=25
+>> cek=ga-1
+>> agac=ga
+>> tik=Güncelle
+tik Güncelle (882, 375)
+>> bekle=12
+>> cek=ga-2
+>> sh=dumpsys package tr.karadenizmehmet.erisim | grep versionCode
+    versionCode=1026 minSdk=21 targetSdk=34
+
+>> tik=Update
+tik Update None
+>> tik=UPDATE
+tik UPDATE None
+>> bekle=12
+>> sh=dumpsys package tr.karadenizmehmet.erisim | grep -E "versionCode|installerPackage"
+    versionCode=1026 minSdk=21 targetSdk=34
+    installerPackageName=tr.karadenizmehmet.erisim
+    installerPackageUid=10192
+
+>> ac=tr.karadenizmehmet.erisim/io.github.dovecoteescapee.byedpi.activities.MainActivity
+Starting: Intent { cmp=tr.karadenizmehmet.erisim/io.github.dovecoteescapee.byedpi.activities.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: tr.karadenizmehmet.erisim/io.github.dovecoteescapee.byedpi.activities.MainActivity
+TotalTime: 2081
+WaitTime: 2121
+Complete
+
+>> bekle=6
+>> cek=ga-3

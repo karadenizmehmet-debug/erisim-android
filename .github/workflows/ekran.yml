@@ -24,7 +24,7 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-      - name: telefon
+      - name: p34
         if: steps.derle.outcome == 'success'
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
@@ -35,7 +35,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 .github/araclar/ekran.py 'kur=app/build/outputs/apk/debug/app-debug.apk' 'ac=tr.karadenizmehmet.erisim/io.github.dovecoteescapee.byedpi.activities.MainActivity' 'cek=1' 'tik=Gece veya' 'cek=2-tema' 'tik=Bağlan' 'bekle=3' 'cek=3-vpn' 'tik=OK' 'bekle=3' 'tik=Bağlantıyı kes' 'tik=Site ekle' 'cek=5-ekle' 'tik=Vazgeç' 'tik=Sil' 'cek=5b-sil' 'tik=Ayarlar' 'cek=6-ayarlar' 'agac=agac' > ekran/telefon.log 2>&1
+          script: python3 .github/araclar/ekran.py 'kur=app/build/outputs/apk/debug/app-debug.apk' 'sh=appops set tr.karadenizmehmet.erisim REQUEST_INSTALL_PACKAGES allow' 'sh=dumpsys package tr.karadenizmehmet.erisim | grep versionCode' 'ac=tr.karadenizmehmet.erisim/io.github.dovecoteescapee.byedpi.activities.MainActivity' 'bekle=25' 'cek=ga-1' 'agac=ga' 'tik=Güncelle' 'bekle=12' 'cek=ga-2' 'sh=dumpsys package tr.karadenizmehmet.erisim | grep versionCode' 'tik=Update' 'tik=UPDATE' 'bekle=12' 'sh=dumpsys package tr.karadenizmehmet.erisim | grep -E "versionCode|installerPackage"' 'ac=tr.karadenizmehmet.erisim/io.github.dovecoteescapee.byedpi.activities.MainActivity' 'bekle=6' 'cek=ga-3' > ekran/p34.log 2>&1
       - name: sonucu gonder
         if: always()
         run: |

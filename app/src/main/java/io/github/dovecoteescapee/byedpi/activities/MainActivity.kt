@@ -18,7 +18,8 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.snackbar.Snackbar
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -190,7 +191,10 @@ class MainActivity : AppCompatActivity() {
     /** Sürüm (dokununca güncelleme denetler), gece/gündüz, paylaş, ayarlar ve günlük. */
     private fun basligiKur() {
         val gece = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightStatusBars = !gece
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !gece
+            isAppearanceLightNavigationBars = !gece
+        }
         binding.versionText.text = "v${BuildConfig.VERSION_NAME}"
         binding.versionText.contentDescription = getString(R.string.check_update, BuildConfig.VERSION_NAME)
         binding.versionText.setOnClickListener { guncelleyici.dokun() }
@@ -365,10 +369,18 @@ class MainActivity : AppCompatActivity() {
                 .setOnClickListener {
                     val cur = loadSites().toMutableList()
                     if (index < cur.size) {
-                        cur.removeAt(index)
+                        val silinen = cur.removeAt(index)
                         saveSites(cur)
                         renderSites()
                         maybeNotifyRestart()
+                        Snackbar.make(binding.root, getString(R.string.site_deleted, silinen.first), Snackbar.LENGTH_LONG)
+                            .setAction(R.string.undo) {
+                                val simdi = loadSites()
+                                simdi.add(index.coerceAtMost(simdi.size), silinen)
+                                saveSites(simdi)
+                                renderSites()
+                            }
+                            .show()
                     }
                 }
             container.addView(row)
@@ -382,7 +394,7 @@ class MainActivity : AppCompatActivity() {
         val wrap = LinearLayout(this)
         wrap.setPadding(pad, pad / 2, pad, 0)
         wrap.addView(input)
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.add_site_title)
             .setView(wrap)
             .setPositiveButton(R.string.add_site) { _, _ ->
@@ -397,7 +409,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 

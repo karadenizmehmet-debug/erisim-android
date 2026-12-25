@@ -17,6 +17,13 @@
     <style name="Theme.Erisim.Ana" parent="Theme.ByeDPI">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
+        <item name="android:navigationBarColor">@color/alt_cubuk</item>
+        <item name="shapeAppearanceMediumComponent">@style/Sekil.Kart</item>
         <item name="android:statusBarColor">@color/ust_cubuk</item>
+    </style>
+
+    <style name="Sekil.Kart" parent="ShapeAppearance.MaterialComponents.MediumComponent">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">22dp</item>
     </style>
 </resources>

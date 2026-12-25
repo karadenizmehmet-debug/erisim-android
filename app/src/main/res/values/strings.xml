@@ -85,4 +85,7 @@
     <string name="hint_connect">Bağlanmak için dokun</string>
     <string name="hint_disconnect">Kapatmak için dokun</string>
     <string name="check_update">Sürüm %1$s, güncellemeyi denetle</string>
+    <string name="site_deleted">%1$s silindi</string>
+    <string name="undo">Geri al</string>
+    <string name="cancel">Vazgeç</string>
 </resources>

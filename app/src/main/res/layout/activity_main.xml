@@ -206,7 +206,7 @@
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="18dp"
+                    android:paddingStart="19dp"
                     android:paddingEnd="18dp">
 
                     <ImageView
@@ -219,7 +219,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="12dp"
+                        android:layout_marginStart="17dp"
                         android:text="@string/add_site_title"
                         android:textColor="@color/vurgu"
                         android:textSize="17sp" />

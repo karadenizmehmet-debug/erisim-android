@@ -1,0 +1,47 @@
+name: Ekran denemesi (gecici)
+on:
+  push:
+    branches: [guncelleme-ve-tasarim]
+permissions:
+  contents: write
+jobs:
+  dene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v3
+      - name: derle
+        id: derle
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p ekran
+          (chmod +x gradlew && ./gradlew assembleDebug) 2>&1 | tee ekran/derleme.log
+      - name: kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: telefon
+        if: steps.derle.outcome == 'success'
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 .github/araclar/ekran.py 'kur=app/build/outputs/apk/debug/app-debug.apk' 'ac=tr.karadenizmehmet.erisim/io.github.dovecoteescapee.byedpi.activities.MainActivity' 'cek=1' 'tik=Gece veya' 'cek=2-tema' 'tik=Bağlan' 'bekle=3' 'cek=3-vpn' 'tik=OK' 'bekle=3' 'cek=4-bagli' 'tik=Bağlantıyı kes' 'tik=Site ekle' 'cek=5-ekle' 'sh=input keyevent 4' 'sh=input keyevent 4' 'tik=Ayarlar' 'cek=6-ayarlar' 'agac=agac' > ekran/telefon.log 2>&1
+      - name: sonucu gonder
+        if: always()
+        run: |
+          tail -c 60000 ekran/derleme.log > ekran/d && mv ekran/d ekran/derleme.log
+          mv ekran /tmp/ekran
+          git config user.name ci && git config user.email ci@users.noreply.github.com
+          git checkout --orphan ekran-sonuc && git rm -rfq --cached . && git clean -fdxq
+          cp /tmp/ekran/* . && git add -A . && git commit -qm "ekran $GITHUB_SHA"
+          git push -qf origin ekran-sonuc

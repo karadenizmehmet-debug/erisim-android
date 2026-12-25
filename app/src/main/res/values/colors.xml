@@ -2,4 +2,14 @@
 <resources>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <color name="zemin">#EFF4F1</color>
+    <color name="kart">#FFFFFF</color>
+    <color name="dolgu">#DDE7E1</color>
+    <color name="yazi">#0C1711</color>
+    <color name="soluk">#56665D</color>
+    <color name="cizgi">#DCE5DF</color>
+    <color name="vurgu">#127A43</color>
+    <color name="acik">#1FA85C</color>
+    <!-- Android 6 öncesi koyu durum simgesi çizemez; o yüzden çubuk koyu -->
+    <color name="ust_cubuk">#127A43</color>
 </resources>

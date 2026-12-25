@@ -7,21 +7,24 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
-import android.view.Menu
-import android.view.MenuItem
-import android.widget.CheckBox
+import android.view.View
+import android.widget.CompoundButton
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import io.github.dovecoteescapee.byedpi.BuildConfig
 import io.github.dovecoteescapee.byedpi.R
 import io.github.dovecoteescapee.byedpi.data.*
 import io.github.dovecoteescapee.byedpi.fragments.MainSettingsFragment
@@ -35,6 +38,7 @@ import java.io.IOException
 
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
+    private lateinit var guncelleyici: Guncelleyici
 
     companion object {
         private val TAG: String = MainActivity::class.java.simpleName
@@ -151,6 +155,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        guncelleyici = Guncelleyici(this) { asama, mesaj, _ -> guncelCiz(asama, mesaj) }
+        basligiKur()
         seedDefaultSites()
         renderSites()
         binding.btnAddSite.setOnClickListener { showAddSiteDialog() }
@@ -172,47 +178,57 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updateStatus()
+        guncelleyici.bak()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        guncelleyici.kapat()
         unregisterReceiver(receiver)
     }
 
-    override fun onCreateOptionsMenu(menu: Menu?): Boolean {
-        menuInflater.inflate(R.menu.menu_main, menu)
-        return true
+    /** Sürüm (dokununca güncelleme denetler), gece/gündüz, paylaş, ayarlar ve günlük. */
+    private fun basligiKur() {
+        val gece = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightStatusBars = !gece
+        binding.versionText.text = "v${BuildConfig.VERSION_NAME}"
+        binding.versionText.contentDescription = getString(R.string.check_update, BuildConfig.VERSION_NAME)
+        binding.versionText.setOnClickListener { guncelleyici.dokun() }
+        binding.btnTheme.setImageResource(if (gece) R.drawable.ios_gunes else R.drawable.ios_ay)
+        binding.btnTheme.setOnClickListener {
+            val yeni = if (gece) "light" else "dark"
+            getPreferences().edit().putString("app_theme", yeni).apply()
+            MainSettingsFragment.setTheme(yeni)
+        }
+        binding.btnShare.setOnClickListener {
+            val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(
+                Intent.EXTRA_TEXT,
+                "Erişim: https://github.com/karadenizmehmet-debug/erisim-android/releases/download/latest/Erisim.apk"
+            )
+            startActivity(Intent.createChooser(i, getString(R.string.share_app)))
+        }
+        binding.btnSettings.setOnClickListener {
+            if (appStatus.first == AppStatus.Halted) startActivity(Intent(this, SettingsActivity::class.java))
+            else Toast.makeText(this, R.string.settings_unavailable, Toast.LENGTH_SHORT).show()
+        }
+        binding.btnSaveLogs.setOnClickListener {
+            logsRegister.launch(
+                Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TITLE, "erisim.log")
+                }
+            )
+        }
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        val (status, _) = appStatus
-
-        return when (item.itemId) {
-            R.id.action_settings -> {
-                if (status == AppStatus.Halted) {
-                    val intent = Intent(this, SettingsActivity::class.java)
-                    startActivity(intent)
-                } else {
-                    Toast.makeText(this, R.string.settings_unavailable, Toast.LENGTH_SHORT)
-                        .show()
-                }
-                true
-            }
-
-            R.id.action_save_logs -> {
-                val intent =
-                    Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TITLE, "byedpi.log")
-                    }
-
-                logsRegister.launch(intent)
-                true
-            }
-
-            else -> super.onOptionsItemSelected(item)
-        }
+    private fun guncelCiz(asama: Guncelleyici.Asama, mesaj: String) {
+        val hazir = asama == Guncelleyici.Asama.HAZIR || asama == Guncelleyici.Asama.IZIN_GEREKLI
+        binding.updateStrip.visibility = if (asama == Guncelleyici.Asama.YOK) View.GONE else View.VISIBLE
+        binding.updateText.text = mesaj
+        binding.updateAction.visibility = if (hazir) View.VISIBLE else View.GONE
+        binding.updateStrip.setOnClickListener { guncelleyici.dokun() }
+        binding.updateStrip.isClickable = hazir || asama == Guncelleyici.Asama.HATA
     }
 
     private fun start() {
@@ -245,17 +261,24 @@ class MainActivity : AppCompatActivity() {
         val proxyPort = preferences.getStringNotNull("byedpi_proxy_port", "1080")
         binding.proxyAddress.text = getString(R.string.proxy_address, proxyIp, proxyPort)
 
+        val acik = status == AppStatus.Running
+        binding.statusButton.isSelected = acik
+        binding.statusButton.setColorFilter(ContextCompat.getColor(this, if (acik) R.color.white else R.color.vurgu))
+        binding.statusHint.setText(if (acik) R.string.hint_disconnect else R.string.hint_connect)
+        // Adres yalnız proxy kullanırken işe yarar
+        binding.proxyAddress.visibility = if (preferences.mode() == Mode.Proxy) View.VISIBLE else View.GONE
+
         when (status) {
             AppStatus.Halted -> {
                 when (preferences.mode()) {
                     Mode.VPN -> {
                         binding.statusText.setText(R.string.vpn_disconnected)
-                        binding.statusButton.setText(R.string.vpn_connect)
+                        binding.statusButton.contentDescription = getString(R.string.vpn_connect)
                     }
 
                     Mode.Proxy -> {
                         binding.statusText.setText(R.string.proxy_down)
-                        binding.statusButton.setText(R.string.proxy_start)
+                        binding.statusButton.contentDescription = getString(R.string.proxy_start)
                     }
                 }
                 binding.statusButton.isEnabled = true
@@ -265,12 +288,12 @@ class MainActivity : AppCompatActivity() {
                 when (mode) {
                     Mode.VPN -> {
                         binding.statusText.setText(R.string.vpn_connected)
-                        binding.statusButton.setText(R.string.vpn_disconnect)
+                        binding.statusButton.contentDescription = getString(R.string.vpn_disconnect)
                     }
 
                     Mode.Proxy -> {
                         binding.statusText.setText(R.string.proxy_up)
-                        binding.statusButton.setText(R.string.proxy_stop)
+                        binding.statusButton.contentDescription = getString(R.string.proxy_stop)
                     }
                 }
                 binding.statusButton.isEnabled = true
@@ -327,7 +350,7 @@ class MainActivity : AppCompatActivity() {
         val sites = loadSites()
         for ((index, site) in sites.withIndex()) {
             val row = layoutInflater.inflate(R.layout.item_site, container, false)
-            val check = row.findViewById<CheckBox>(R.id.site_check)
+            val check = row.findViewById<CompoundButton>(R.id.site_check)
             check.text = site.first
             check.isChecked = site.second
             check.setOnCheckedChangeListener { _, isChecked ->
@@ -338,7 +361,7 @@ class MainActivity : AppCompatActivity() {
                     maybeNotifyRestart()
                 }
             }
-            row.findViewById<com.google.android.material.button.MaterialButton>(R.id.site_delete)
+            row.findViewById<ImageButton>(R.id.site_delete)
                 .setOnClickListener {
                     val cur = loadSites().toMutableList()
                     if (index < cur.size) {

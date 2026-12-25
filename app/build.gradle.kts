@@ -11,8 +11,9 @@ android {
         applicationId = "tr.karadenizmehmet.erisim"
         minSdk = 21
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        // CI her derlemede artırır; uygulama yeni sürümü bu koddan anlar
+        versionCode = (System.getenv("SURUM_KODU") ?: "1000").toInt()
+        versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -28,15 +29,27 @@ android {
         buildConfig = true
     }
 
+    signingConfigs {
+        // Sabit anahtar: imza her derlemede aynı kalır, güncelleme üstüne kurulur.
+        create("sabit") {
+            storeFile = file("erisim.keystore")
+            storePassword = "erisim123"
+            keyAlias = "erisim"
+            keyPassword = "erisim123"
+        }
+    }
+
     buildTypes {
         release {
             buildConfigField("String", "VERSION_NAME",  "\"${defaultConfig.versionName}\"")
+            signingConfig = signingConfigs.getByName("sabit")
 
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         debug {
-            buildConfigField("String", "VERSION_NAME",  "\"${defaultConfig.versionName}-debug\"")
+            buildConfigField("String", "VERSION_NAME",  "\"${defaultConfig.versionName}\"")
+            signingConfig = signingConfigs.getByName("sabit")
         }
     }
     compileOptions {

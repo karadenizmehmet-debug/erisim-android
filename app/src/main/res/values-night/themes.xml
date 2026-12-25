@@ -8,6 +8,8 @@
         <item name="colorSecondaryVariant">@color/vurgu</item>
         <item name="colorOnSecondary">@color/black</item>
         <item name="colorSurface">@color/kart</item>
+        <item name="textAppearanceButton">@style/Yazi.Dugme</item>
+        <item name="textAppearanceSubtitle1">@style/Yazi.Baslik</item>
         <item name="android:colorBackground">@color/zemin</item>
         <item name="android:windowBackground">@color/zemin</item>
         <item name="android:statusBarColor">@color/kart</item>

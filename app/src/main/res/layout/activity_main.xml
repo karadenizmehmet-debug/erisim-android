@@ -4,86 +4,249 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/zemin"
     android:orientation="vertical"
-    android:padding="16dp"
     tools:context=".activities.MainActivity">
-
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/status_button"
-        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_horizontal"
-        android:layout_marginTop="12dp"
-        android:paddingLeft="10pt"
-        android:paddingTop="5pt"
-        android:paddingRight="10pt"
-        android:paddingBottom="5pt"
-        android:textAllCaps="false"
-        android:textSize="24sp"
-        tools:text="@string/vpn_connect" />
-
-    <com.google.android.material.textview.MaterialTextView
-        android:id="@+id/status_text"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_horizontal"
-        android:layout_marginTop="8dp"
-        tools:text="@string/vpn_disconnected" />
-
-    <com.google.android.material.textview.MaterialTextView
-        android:id="@+id/proxy_address"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_horizontal"
-        android:textSize="12sp"
-        android:alpha="0.6"
-        tools:text="127.0.0.1:1080" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:layout_marginTop="20dp">
+        android:orientation="horizontal"
+        android:paddingStart="20dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="6dp">
 
-        <com.google.android.material.textview.MaterialTextView
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/app_name"
+            android:textColor="@color/yazi"
+            android:textSize="26sp" />
+
+        <TextView
+            android:id="@+id/version_text"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:background="?attr/selectableItemBackground"
+            android:gravity="center_vertical"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:textColor="@color/soluk"
+            android:textSize="14sp"
+            tools:text="v2.0.0" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <ImageButton
+            android:id="@+id/btn_theme"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="10dp"
+            android:background="@drawable/yuvarlak_dugme"
+            android:contentDescription="@string/theme_toggle"
+            android:scaleType="centerInside"
+            app:srcCompat="@drawable/ios_ay"
+            app:tint="@color/vurgu" />
+
+        <ImageButton
+            android:id="@+id/btn_share"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="10dp"
+            android:background="@drawable/yuvarlak_dugme"
+            android:contentDescription="@string/share_app"
+            android:scaleType="centerInside"
+            app:srcCompat="@drawable/ios_paylas"
+            app:tint="@color/vurgu" />
+
+        <ImageButton
+            android:id="@+id/btn_settings"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="10dp"
+            android:background="@drawable/yuvarlak_dugme"
+            android:contentDescription="@string/title_settings"
+            android:scaleType="centerInside"
+            app:srcCompat="@drawable/ios_ayar"
+            app:tint="@color/vurgu" />
+
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/update_strip"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="20dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginEnd="20dp"
+        android:background="@drawable/kart_zemin"
+        android:gravity="center_vertical"
+        android:minHeight="56dp"
+        android:orientation="horizontal"
+        android:paddingStart="18dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/update_text"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="@string/sites_title"
-            android:textSize="18sp"
-            android:textStyle="bold" />
+            android:textColor="@color/yazi"
+            android:textSize="15sp" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_add_site"
-            style="@style/Widget.MaterialComponents.Button.TextButton"
+        <TextView
+            android:id="@+id/update_action"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:textAllCaps="false"
-            android:text="@string/add_site" />
+            android:background="@drawable/hap_zemin"
+            android:fontFamily="sans-serif-medium"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="8dp"
+            android:text="@string/update_now"
+            android:textColor="?attr/colorOnPrimary"
+            android:textSize="15sp" />
     </LinearLayout>
 
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:scrollbars="none">
 
         <LinearLayout
-            android:id="@+id/sites_container"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical" />
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingStart="20dp"
+            android:paddingTop="26dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="20dp">
+
+            <ImageButton
+                android:id="@+id/status_button"
+                android:layout_width="196dp"
+                android:layout_height="196dp"
+                android:background="@drawable/guc_zemin"
+                android:padding="66dp"
+                android:scaleType="fitCenter"
+                app:srcCompat="@drawable/ios_guc"
+                tools:ignore="ContentDescription" />
+
+            <TextView
+                android:id="@+id/status_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:accessibilityLiveRegion="polite"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/yazi"
+                android:textSize="24sp"
+                tools:text="@string/vpn_disconnected" />
+
+            <TextView
+                android:id="@+id/status_hint"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/soluk"
+                android:textSize="15sp"
+                tools:text="@string/hint_connect" />
+
+            <TextView
+                android:id="@+id/proxy_address"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:textColor="@color/soluk"
+                android:textSize="13sp"
+                android:visibility="gone"
+                tools:text="127.0.0.1:1080" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_marginTop="28dp"
+                android:layout_marginBottom="10dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="@string/sites_title"
+                android:textColor="@color/yazi"
+                android:textSize="20sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/kart_zemin"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:id="@+id/sites_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
+                <LinearLayout
+                    android:id="@+id/btn_add_site"
+                    android:layout_width="match_parent"
+                    android:layout_height="58dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="18dp"
+                    android:paddingEnd="18dp">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:importantForAccessibility="no"
+                        app:srcCompat="@drawable/ios_arti"
+                        app:tint="@color/vurgu" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:text="@string/add_site_title"
+                        android:textColor="@color/vurgu"
+                        android:textSize="17sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/btn_save_logs"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginTop="14dp"
+                android:background="?attr/selectableItemBackground"
+                android:gravity="center"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:text="@string/save_logs"
+                android:textColor="@color/vurgu"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/credit_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="@string/credit_line"
+                android:textColor="@color/soluk"
+                android:textSize="13sp" />
+        </LinearLayout>
     </ScrollView>
-
-    <com.google.android.material.textview.MaterialTextView
-        android:id="@+id/credit_text"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center"
-        android:paddingTop="10dp"
-        android:textSize="12sp"
-        android:alpha="0.6"
-        android:text="@string/credit_line" />
-
 </LinearLayout>

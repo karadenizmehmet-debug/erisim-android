@@ -1,13 +1,22 @@
 <resources>
-    <!-- Base application theme. -->
+    <!-- Ayarlar ekranı -->
     <style name="Theme.ByeDPI" parent="Theme.MaterialComponents.DayNight.DarkActionBar">
-        <!-- Primary brand color. -->
-        <item name="colorPrimary">@color/white</item>
-        <item name="colorPrimaryVariant">#E5E5E5</item>
+        <item name="colorPrimary">@color/vurgu</item>
+        <item name="colorPrimaryVariant">@color/vurgu</item>
         <item name="colorOnPrimary">@color/black</item>
-        <!-- Secondary brand color. -->
-        <item name="colorSecondary">#5976DF</item>
-        <item name="colorSecondaryVariant">#3C52A3</item>
-        <item name="colorOnSecondary">@color/white</item>
+        <item name="colorSecondary">@color/vurgu</item>
+        <item name="colorSecondaryVariant">@color/vurgu</item>
+        <item name="colorOnSecondary">@color/black</item>
+        <item name="colorSurface">@color/kart</item>
+        <item name="android:colorBackground">@color/zemin</item>
+        <item name="android:windowBackground">@color/zemin</item>
+        <item name="android:statusBarColor">@color/kart</item>
+    </style>
+
+    <!-- Ana ekran kendi başlığını çizer -->
+    <style name="Theme.Erisim.Ana" parent="Theme.ByeDPI">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:statusBarColor">@color/zemin</item>
     </style>
 </resources>

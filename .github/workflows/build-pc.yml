@@ -30,6 +30,7 @@ jobs:
         uses: cygwin/cygwin-install-action@v4
         with:
           platform: x86
+          site: https://mirrors.kernel.org/sourceware/cygwin-archive/20221123
           packages: >-
             gcc-core
             make

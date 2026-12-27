@@ -902,9 +902,13 @@ static void Paint(HDC hdc) {
     }
 
     // İnternet uygulamaları bölümüne geçiş
-    g_btn[BTN_APPS] = RectF(S(40), S(446), Wd - S(80), S(40));
-    FillRound(g, g_btn[BTN_APPS], S(12), g_hover == BTN_APPS ? t.hover : t.chip, &t.border);
-    Text(g, L"İnternet uygulamaları", g_btn[BTN_APPS], 14, FontStyleRegular, t.text);
+    if (!SCRATCH_ONLY) {
+        g_btn[BTN_APPS] = RectF(S(40), S(446), Wd - S(80), S(40));
+        FillRound(g, g_btn[BTN_APPS], S(12), g_hover == BTN_APPS ? t.hover : t.chip, &t.border);
+        Text(g, L"İnternet uygulamaları", g_btn[BTN_APPS], 14, FontStyleRegular, t.text);
+    } else {
+        g_btn[BTN_APPS] = RectF();
+    }
 
     Footer(g, t, Wd);
 
@@ -1157,7 +1161,7 @@ static void ShowSetup(bool on) {
     using namespace setup7;
     g_setup = on;
     g_hover = -1;
-    if (g_limEdit) ShowWindow(g_limEdit, on || g_apps ? SW_HIDE : SW_SHOW);
+    if (g_limEdit) ShowWindow(g_limEdit, on || g_apps || SCRATCH_ONLY ? SW_HIDE : SW_SHOW);
     if (on && !g_work) {
         g_can = Supported();
         g_setupMsg.clear();
@@ -1492,7 +1496,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             g_hwnd = h;
             ApplyTitleBar();
             SetTimer(h, 1, 700, nullptr);
-            if (HAS_BYPASS) CreateLimit(h);
+            if (HAS_BYPASS && !SCRATCH_ONLY) CreateLimit(h);
             CheckVersion(0);
             return 0;
         case WM_COMMAND:

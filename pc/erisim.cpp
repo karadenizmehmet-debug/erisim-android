@@ -1638,8 +1638,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR args, int show) {
         return clockfix::Run(nullptr, g_exe);
     }
 
-    if (!HAS_BYPASS) {
-        // Sessiz çalışma (yalnızca 32 bit sürüm): /indir, /kur [ana sayfa], /rapor,
+    if (HAS_SETUP) {
+        // Sessiz çalışma (32 bit sürüm): /indir, /kur [ana sayfa], /rapor,
         // /guncelle, /hizlandir, /hizlandir-geri. 0 başarı, 3010 yeniden başlatma gerekli.
         int n = 0;
         wchar_t** a = CommandLineToArgvW(GetCommandLineW(), &n);

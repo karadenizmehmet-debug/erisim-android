@@ -17,7 +17,6 @@ BEGIN
     BLOCK "041f04b0"
     BEGIN
       VALUE "CompanyName", "Mehmet Karadeniz"
-      VALUE "FileDescription", "Erisim - Scratch, GitHub, Steam, Epic, Rockstar, Xbox"
 #ifdef ERISIM32
       VALUE "FileDescription", "Erisim - Scratch internet erisimi (32 bit)"
       VALUE "OriginalFilename", "Erisim-32bit.exe"

@@ -1,6 +1,10 @@
 name: PC EXE derle
 
 on:
+  pull_request:
+    paths:
+      - 'pc/**'
+      - '.github/workflows/build-pc.yml'
   push:
     branches: [ main, master ]
     paths:
@@ -74,7 +78,7 @@ jobs:
           mv cygwin1.dll cygwin1-x86.dll
           mv WinDivert.dll WinDivert-x86.dll
           cd ..
-          7z a scratch-x86-engine.zip output/*
+          zip -j scratch-x86-engine.zip output/*
       - name: Motor dosyalarını yükle
         uses: actions/upload-artifact@v4
         with:
@@ -135,6 +139,7 @@ jobs:
           if-no-files-found: error
 
       - name: Release'e koy (pc-latest)
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: pc-latest

@@ -29,27 +29,33 @@ android {
         buildConfig = true
     }
 
+    // Sabit anahtar: imza her derlemede aynı kalır, güncelleme üstüne kurulur.
+    // Anahtar dosyası commit edilmez; CI onu KEYSTORE_BASE64 gizli değişkeninden yazar.
+    // Dosya yoksa (yerel/deneme derlemesi) imzasız varsayılan anahtara düşer.
+    val ksFile = file("erisim.keystore")
+    val ksPass = System.getenv("KEYSTORE_PASSWORD")
     signingConfigs {
-        // Sabit anahtar: imza her derlemede aynı kalır, güncelleme üstüne kurulur.
-        create("sabit") {
-            storeFile = file("erisim.keystore")
-            storePassword = "***REMOVED***"
-            keyAlias = "erisim"
-            keyPassword = "***REMOVED***"
+        if (ksFile.exists() && !ksPass.isNullOrEmpty()) {
+            create("sabit") {
+                storeFile = ksFile
+                storePassword = ksPass
+                keyAlias = "erisim"
+                keyPassword = ksPass
+            }
         }
     }
 
     buildTypes {
         release {
             buildConfigField("String", "VERSION_NAME",  "\"${defaultConfig.versionName}\"")
-            signingConfig = signingConfigs.getByName("sabit")
+            signingConfigs.findByName("sabit")?.let { signingConfig = it }
 
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         debug {
             buildConfigField("String", "VERSION_NAME",  "\"${defaultConfig.versionName}\"")
-            signingConfig = signingConfigs.getByName("sabit")
+            signingConfigs.findByName("sabit")?.let { signingConfig = it }
         }
     }
     compileOptions {

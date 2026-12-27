@@ -30,7 +30,8 @@ static const wchar_t* DOMAINS =
     L"epicgames.com,epicgames.dev,epicgames.net,epicgamescdn.com,unrealengine.com";
 #else
 // 32 bit Windows sürümünde yalnızca Scratch alan adları işlenir.
-static const wchar_t* DOMAINS = L"scratch.mit.edu";
+static const wchar_t* DOMAINS =
+    L"scratch.mit.edu,recaptcha.net,gstatic.com,wistia.com,wistia.net,akamaihd.net";
 #endif
 static const wchar_t* STRATEGY =
     L" --wf-l3=ipv4 --wf-tcp-out=80,443"
@@ -494,7 +495,7 @@ static void StartBypass() {
     CloseHandle(pi.hThread);
     g_proc = pi.hProcess;
     g_err.clear();
-    ApplyLimit();
+    if (!SCRATCH_ONLY) ApplyLimit();
     CheckVersion(3000);  // GitHub okul ağında ancak erişim açılınca görülebilir
 }
 
@@ -876,13 +877,15 @@ static void Paint(HDC hdc) {
         }
     }
 
-    // Hız sınırı satırı (yazı kutusu bu çerçevenin içinde ayrı bir denetimdir)
-    Text(g, L"Hız sınırı", RectF(S(40), S(332), S(76), S(36)), 14, FontStyleRegular, t.text,
-         StringAlignmentNear);
-    FillRound(g, RectF(S(118), S(334), S(72), S(32)), S(8), t.chip, g_limBad ? &t.danger : &t.border);
-    Text(g, g_limBad ? L"0,5 - 8000 arası yaz" : g_limit > 0 ? L"Mbps" : L"Mbps (sınırsız)",
-         RectF(S(196), S(332), S(156), S(36)), 13, FontStyleRegular, g_limBad ? t.danger : t.sub,
-         StringAlignmentNear);
+    // Hız sınırlayıcı x86 Scratch-only sürümünde etkin değildir.
+    if (!SCRATCH_ONLY) {
+        Text(g, L"Hız sınırı", RectF(S(40), S(332), S(76), S(36)), 14, FontStyleRegular, t.text,
+             StringAlignmentNear);
+        FillRound(g, RectF(S(118), S(334), S(72), S(32)), S(8), t.chip, g_limBad ? &t.danger : &t.border);
+        Text(g, g_limBad ? L"0,5 - 8000 arası yaz" : g_limit > 0 ? L"Mbps" : L"Mbps (sınırsız)",
+             RectF(S(196), S(332), S(156), S(36)), 13, FontStyleRegular, g_limBad ? t.danger : t.sub,
+             StringAlignmentNear);
+    }
 
     // Ana düğme
     g_btn[BTN_MAIN] = RectF(S(40), S(388), Wd - S(80), S(48));

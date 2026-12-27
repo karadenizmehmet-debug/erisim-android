@@ -30,8 +30,6 @@ jobs:
         uses: cygwin/cygwin-install-action@v4
         with:
           platform: x86
-          site: http://ctm.crouchingtigerhiddenfruitbat.org/pub/cygwin/circa/32bit/2022/11/23/063457
-          check-sig: 'false'
           packages: >-
             gcc-core
             make

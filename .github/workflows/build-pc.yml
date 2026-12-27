@@ -45,18 +45,8 @@ jobs:
             libncurses-devel
             mingw64-i686-gcc-core
 
-      - name: psmisc derle
-        shell: C:\\cygwin\\bin\\bash.exe -eo pipefail '{0}'
-        run: |
-          export MAKEFLAGS=-j$(nproc)
-          mkdir -p psmisc && cd psmisc
-          wget -qO- https://mirror.yandex.ru/mirrors/ftp.cygwin.com/x86/release/psmisc/psmisc-23.4-4-src.tar.xz | tar -xJ
-          cd psmisc-*.src
-          echo CYGCONF_ARGS+=" --disable-dependency-tracking --disable-nls" >> psmisc.cygport
-          cygport psmisc.cygport prep compile install
-
       - name: winws2 x86 motorunu ve WinDivert 32 bit sürücüsünü derle/paketle
-        shell: C:\\cygwin\\bin\\bash.exe -eo pipefail '{0}'
+        shell: C:\cygwin\bin\bash.exe -eo pipefail '{0}'
         run: |
           export MAKEFLAGS=-j$(nproc)
           wget -q https://github.com/openresty/luajit2/archive/refs/tags/v2.1-20250826.tar.gz
@@ -68,16 +58,10 @@ jobs:
           export CFLAGS="-DZAPRET_GH_VER=v1.0.9 -static-libgcc"
           make -C nfq2 cygwin32
           cp nfq2/winws2.exe ../output/
-          cp -a ../psmisc/psmisc-*.src/psmisc-*/inst/usr/bin/killall.exe /usr/bin/cygwin1.dll ../output/
+          cp -a /usr/bin/cygwin1.dll ../output/
           cd ..
           wget -O WinDivert.zip https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip
           unzip -j WinDivert.zip "*/x86/WinDivert.dll" "*/x86/WinDivert32.sys" -d output
-          peflags --dynamicbase=true output/WinDivert.dll
-          cd output
-          mv winws2.exe winws2-x86.exe
-          mv cygwin1.dll cygwin1-x86.dll
-          mv WinDivert.dll WinDivert-x86.dll
-          cd ..
           zip -j scratch-x86-engine.zip output/*
       - name: Motor dosyalarını yükle
         uses: actions/upload-artifact@v4
@@ -104,11 +88,10 @@ jobs:
       - name: x86 motor dosyalarını doğrula
         run: |
           cd pc
-          unzip -q payload-x86/scratch-x86-engine.zip -d payload-x86/extracted
-          for f in winws2-x86.exe cygwin1-x86.dll WinDivert-x86.dll WinDivert32.sys; do
-            test -s "payload-x86/extracted/$f"
+          unzip -q payload-x86/scratch-x86-engine.zip -d payload-x86
+          for f in winws2.exe cygwin1.dll WinDivert.dll WinDivert32.sys; do
+            test -s "payload-x86/$f"
           done
-          cp payload-x86/extracted/* payload/
 
       - name: MinGW kur
         run: sudo apt-get update && sudo apt-get install -y mingw-w64

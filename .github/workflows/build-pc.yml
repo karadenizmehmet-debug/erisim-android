@@ -92,10 +92,19 @@ jobs:
           cd "$ROOT/output"
           zip -j scratch-x86-engine.zip winws2.exe cygwin1.dll WinDivert.dll WinDivert32.sys
           test -s "$ROOT/output/scratch-x86-engine.zip"
-          zip -T scratch-x86-engine.zip
           '@
           $bashScript = $bashScript -replace "`r", ""
           $bashScript | & 'C:\cygwin\bin\bash.exe' -s
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $verifyDir = Join-Path $env:RUNNER_TEMP 'scratch-x86-engine-verify'
+          Expand-Archive -LiteralPath 'output/scratch-x86-engine.zip' -DestinationPath $verifyDir -Force
+          foreach ($file in @('winws2.exe', 'cygwin1.dll', 'WinDivert.dll', 'WinDivert32.sys')) {
+            $path = Join-Path $verifyDir $file
+            if (-not (Test-Path -LiteralPath $path) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+              throw "ZIP doğrulaması başarısız: $file bulunamadı veya boş."
+            }
+          }
+          Write-Host 'ZIP doğrulaması başarılı; dört x86 motor dosyası bulundu.'
 
       - name: Motor dosyalarını yükle
         uses: actions/upload-artifact@v4

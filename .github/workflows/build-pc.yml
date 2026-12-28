@@ -46,7 +46,21 @@ jobs:
             libncurses-devel
             mingw64-i686-gcc-core
 
-      - name: winws2 x86 motorunu ve WinDivert 32 bit sürücüsünü derle/paketle
+      - name: WinDivert 32 bit dosyalarını indir
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'WinDivert.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'WinDivert'
+          Invoke-WebRequest -Uri 'https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip' -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $dll = Get-ChildItem -Path $extract -Recurse -Filter 'WinDivert.dll' | Where-Object { $_.FullName -match '[\\/]x86[\\/]' } | Select-Object -First 1
+          $sys = Get-ChildItem -Path $extract -Recurse -Filter 'WinDivert32.sys' | Where-Object { $_.FullName -match '[\\/]x86[\\/]' } | Select-Object -First 1
+          if (-not $dll -or -not $sys) { throw 'WinDivert x86 dosyalari arsivde bulunamadi.' }
+          New-Item -ItemType Directory -Force -Path 'windivert-x86' | Out-Null
+          Copy-Item $dll.FullName 'windivert-x86/WinDivert.dll' -Force
+          Copy-Item $sys.FullName 'windivert-x86/WinDivert32.sys' -Force
+
+      - name: winws2 x86 motorunu derle/paketle
         shell: pwsh
         run: |
           $bashScript = @'
@@ -65,12 +79,13 @@ jobs:
           cp nfq2/winws2.exe ../output/
           cp -a /usr/bin/cygwin1.dll ../output/
           cd ..
-          curl --fail --location --retry 3 --retry-all-errors --output WinDivert.zip https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip
-          unzip -j WinDivert.zip "*/x86/WinDivert.dll" "*/x86/WinDivert32.sys" -d output
+          cp windivert-x86/WinDivert.dll output/
+          cp windivert-x86/WinDivert32.sys output/
           zip -j scratch-x86-engine.zip output/*
           '@
           $bashScript = $bashScript -replace "`r", ""
           $bashScript | & 'C:\cygwin\bin\bash.exe' -s
+
       - name: Motor dosyalarını yükle
         uses: actions/upload-artifact@v4
         with:
@@ -113,7 +128,7 @@ jobs:
             erisim.cpp sqlite64.o app.res -o Erisim.exe \
             -lgdiplus -ldwmapi -lshell32 -ladvapi32 -luser32 -lgdi32 -lole32 -lwininet -lwintrust -lcrypt32 -lversion -luuid -lpowrprof -lsetupapi -lcfgmgr32
           i686-w64-mingw32-windres -DERISIM32 app.rc -O coff -o app32.res
-          i686-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static -s \
+          i686-w64-m64-w64-mingw32-g++ -std=c++17 -O2 -municode -mwindows -static -s \
             erisim.cpp sqlite32.o app32.res -o Erisim-32bit.exe \
             -lgdiplus -ldwmapi -lshell32 -ladvapi32 -luser32 -lgdi32 -lole32 -lwininet -lwintrust -lcrypt32 -lversion -luuid -lpowrprof -lsetupapi -lcfgmgr32
 

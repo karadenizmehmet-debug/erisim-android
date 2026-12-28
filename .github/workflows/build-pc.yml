@@ -92,8 +92,7 @@ jobs:
           cd "$ROOT/output"
           zip -j scratch-x86-engine.zip winws2.exe cygwin1.dll WinDivert.dll WinDivert32.sys
           test -s "$ROOT/output/scratch-x86-engine.zip"
-          cp "$ROOT/output/scratch-x86-engine.zip" "$ROOT/scratch-x86-engine.zip"
-          unzip -l "$ROOT/scratch-x86-engine.zip"
+          unzip -l "$ROOT/output/scratch-x86-engine.zip"
           '@
           $bashScript = $bashScript -replace "`r", ""
           $bashScript | & 'C:\cygwin\bin\bash.exe' -s
@@ -102,7 +101,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: scratch-x86-engine
-          path: scratch-x86-engine.zip
+          path: output/scratch-x86-engine.zip
           if-no-files-found: error
 
   build:

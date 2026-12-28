@@ -70,20 +70,27 @@ jobs:
         run: |
           $bashScript = @'
           set -eu
+          ROOT="$PWD"
           export MAKEFLAGS=-j$(nproc)
           tar -xzf luajit2-v2.1-20250826.tar.gz
           make -C luajit2-2.1-20250826 BUILDMODE=static XCFLAGS="-DLUAJIT_USE_SYSMALLOC -DLUAJIT_DISABLE_FFI -ffat-lto-objects" TARGET_CFLAGS="-Os -ffunction-sections -fdata-sections" TARGET_LDFLAGS="-Wl,--gc-sections"
           make -C luajit2-2.1-20250826 install
-          mkdir -p output
-          cd zapret2
+          mkdir -p "$ROOT/output"
+          cd "$ROOT/zapret2"
           export CFLAGS="-DZAPRET_GH_VER=v1.0.9 -static-libgcc"
           make -C nfq2 cygwin32
-          cp nfq2/winws2.exe ../output/
-          cp -a /usr/bin/cygwin1.dll ../output/
-          cd ..
-          cp windivert-x86/WinDivert.dll output/
-          cp windivert-x86/WinDivert32.sys output/
-          zip -j scratch-x86-engine.zip output/*
+          test -s nfq2/winws2.exe
+          cp nfq2/winws2.exe "$ROOT/output/"
+          cp -a /usr/bin/cygwin1.dll "$ROOT/output/"
+          cp "$ROOT/windivert-x86/WinDivert.dll" "$ROOT/output/"
+          cp "$ROOT/windivert-x86/WinDivert32.sys" "$ROOT/output/"
+          ls -la "$ROOT/output"
+          test -s "$ROOT/output/winws2.exe"
+          test -s "$ROOT/output/cygwin1.dll"
+          test -s "$ROOT/output/WinDivert.dll"
+          test -s "$ROOT/output/WinDivert32.sys"
+          cd "$ROOT"
+          zip -j scratch-x86-engine.zip output/winws2.exe output/cygwin1.dll output/WinDivert.dll output/WinDivert32.sys
           '@
           $bashScript = $bashScript -replace "`r", ""
           $bashScript | & 'C:\cygwin\bin\bash.exe' -s

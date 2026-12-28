@@ -65,10 +65,11 @@ jobs:
           cp nfq2/winws2.exe ../output/
           cp -a /usr/bin/cygwin1.dll ../output/
           cd ..
-          wget -O WinDivert.zip https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip
+          curl --fail --location --retry 3 --retry-all-errors --output WinDivert.zip https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip
           unzip -j WinDivert.zip "*/x86/WinDivert.dll" "*/x86/WinDivert32.sys" -d output
           zip -j scratch-x86-engine.zip output/*
           '@
+          $bashScript = $bashScript -replace "`r", ""
           $bashScript | & 'C:\cygwin\bin\bash.exe' -s
       - name: Motor dosyalarını yükle
         uses: actions/upload-artifact@v4

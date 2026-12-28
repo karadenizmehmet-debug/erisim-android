@@ -7,8 +7,8 @@
 1 24 "app.manifest"
 #endif
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,19,0,0
-PRODUCTVERSION 1,19,0,0
+FILEVERSION 1,20,0,0
+PRODUCTVERSION 1,20,0,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -17,10 +17,16 @@ BEGIN
     BLOCK "041f04b0"
     BEGIN
       VALUE "CompanyName", "Mehmet Karadeniz"
+#ifdef ERISIM32
+      VALUE "FileDescription", "Erisim - Scratch internet erisimi (32 bit)"
+      VALUE "OriginalFilename", "Erisim-32bit.exe"
+#else
       VALUE "FileDescription", "Erisim - Scratch, GitHub, Steam, Epic, Rockstar, Xbox"
-      VALUE "FileVersion", "1.19.0"
+      VALUE "OriginalFilename", "Erisim.exe"
+#endif
+      VALUE "FileVersion", "1.20.0"
       VALUE "ProductName", "Erisim"
-      VALUE "ProductVersion", "1.19.0"
+      VALUE "ProductVersion", "1.20.0"
       VALUE "LegalCopyright", "Mehmet Karadeniz, 2026-2027"
       VALUE "OriginalFilename", "Erisim.exe"
     END
@@ -39,5 +45,12 @@ END
 106 RCDATA "payload/lua/antidpi.lua"
 107 RCDATA "payload/lua/auto.lua"
 #else
+101 RCDATA "payload-x86/winws2.exe"
+102 RCDATA "payload-x86/cygwin1.dll"
+103 RCDATA "payload-x86/WinDivert.dll"
+104 RCDATA "payload-x86/WinDivert32.sys"
+105 RCDATA "payload/lua/lib.lua"
+106 RCDATA "payload/lua/antidpi.lua"
+107 RCDATA "payload/lua/auto.lua"
 120 RCDATA "payload/roots.pem"
 #endif

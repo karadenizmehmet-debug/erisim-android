@@ -1,6 +1,10 @@
 name: PC EXE derle
 
 on:
+  pull_request:
+    paths:
+      - 'pc/**'
+      - '.github/workflows/build-pc.yml'
   push:
     branches: [ main, master ]
     paths:
@@ -12,13 +16,124 @@ permissions:
   contents: write
 
 jobs:
+  build-x86-engine:
+    runs-on: windows-latest
+    steps:
+      - name: zapret2 v1.0.9 kaynak kodunu al
+        uses: actions/checkout@v4
+        with:
+          repository: bol-van/zapret2
+          ref: v1.0.9
+          path: zapret2
+
+      - name: Cygwin 32 bit ve derleme araçlarını kur
+        uses: cygwin/cygwin-install-action@v4
+        with:
+          platform: x86
+          site: https://mirrors.kernel.org/sourceware/cygwin-archive/20221123
+          check-sig: 'false'
+          packages: >-
+            gcc-core
+            make
+            zlib-devel
+            zip
+            unzip
+            wget
+            curl
+            cygport
+            gettext-devel
+            libiconv-devel
+            libncurses-devel
+            mingw64-i686-gcc-core
+
+      - name: WinDivert 32 bit dosyalarını indir
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'WinDivert.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'WinDivert'
+          Invoke-WebRequest -Uri 'https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip' -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $dll = Get-ChildItem -Path $extract -Recurse -Filter 'WinDivert.dll' | Where-Object { $_.FullName -match '[\\/]x86[\\/]' } | Select-Object -First 1
+          $sys = Get-ChildItem -Path $extract -Recurse -Filter 'WinDivert32.sys' | Where-Object { $_.FullName -match '[\\/]x86[\\/]' } | Select-Object -First 1
+          if (-not $dll -or -not $sys) { throw 'WinDivert x86 dosyalari arsivde bulunamadi.' }
+          New-Item -ItemType Directory -Force -Path 'windivert-x86' | Out-Null
+          Copy-Item $dll.FullName 'windivert-x86/WinDivert.dll' -Force
+          Copy-Item $sys.FullName 'windivert-x86/WinDivert32.sys' -Force
+
+      - name: LuaJIT kaynak kodunu indir
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://codeload.github.com/openresty/luajit2/tar.gz/refs/tags/v2.1-20250826' -OutFile 'luajit2-v2.1-20250826.tar.gz'
+
+      - name: winws2 x86 motorunu derle/paketle
+        shell: pwsh
+        run: |
+          $bashScript = @'
+          set -eu
+          ROOT="$PWD"
+          export MAKEFLAGS=-j$(nproc)
+          tar -xzf luajit2-v2.1-20250826.tar.gz
+          make -C luajit2-2.1-20250826 BUILDMODE=static XCFLAGS="-DLUAJIT_USE_SYSMALLOC -DLUAJIT_DISABLE_FFI -ffat-lto-objects" TARGET_CFLAGS="-Os -ffunction-sections -fdata-sections" TARGET_LDFLAGS="-Wl,--gc-sections"
+          make -C luajit2-2.1-20250826 install
+          mkdir -p "$ROOT/output"
+          cd "$ROOT/zapret2"
+          export CFLAGS="-DZAPRET_GH_VER=v1.0.9 -static-libgcc"
+          make -C nfq2 cygwin32
+          test -s nfq2/winws2.exe
+          cp nfq2/winws2.exe "$ROOT/output/"
+          cp -a /usr/bin/cygwin1.dll "$ROOT/output/"
+          cp "$ROOT/windivert-x86/WinDivert.dll" "$ROOT/output/"
+          cp "$ROOT/windivert-x86/WinDivert32.sys" "$ROOT/output/"
+          ls -la "$ROOT/output"
+          test -s "$ROOT/output/winws2.exe"
+          test -s "$ROOT/output/cygwin1.dll"
+          test -s "$ROOT/output/WinDivert.dll"
+          test -s "$ROOT/output/WinDivert32.sys"
+          cd "$ROOT/output"
+          zip -j scratch-x86-engine.zip winws2.exe cygwin1.dll WinDivert.dll WinDivert32.sys
+          test -s "$ROOT/output/scratch-x86-engine.zip"
+          '@
+          $bashScript = $bashScript -replace "`r", ""
+          $bashScript | & 'C:\cygwin\bin\bash.exe' -s
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $verifyDir = Join-Path $env:RUNNER_TEMP 'scratch-x86-engine-verify'
+          Expand-Archive -LiteralPath 'output/scratch-x86-engine.zip' -DestinationPath $verifyDir -Force
+          foreach ($file in @('winws2.exe', 'cygwin1.dll', 'WinDivert.dll', 'WinDivert32.sys')) {
+            $path = Join-Path $verifyDir $file
+            if (-not (Test-Path -LiteralPath $path) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+              throw "ZIP doğrulaması başarısız: $file bulunamadı veya boş."
+            }
+          }
+          Write-Host 'ZIP doğrulaması başarılı; dört x86 motor dosyası bulundu.'
+
+      - name: Motor dosyalarını yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: scratch-x86-engine
+          path: output/scratch-x86-engine.zip
+          if-no-files-found: error
+
   build:
+    needs: build-x86-engine
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: pc
     steps:
       - uses: actions/checkout@v4
+
+      - name: x86 motor dosyalarını al
+        uses: actions/download-artifact@v4
+        with:
+          name: scratch-x86-engine
+          path: pc/payload-x86
+
+      - name: x86 motor dosyalarını doğrula
+        run: |
+          unzip -q payload-x86/scratch-x86-engine.zip -d payload-x86
+          for f in winws2.exe cygwin1.dll WinDivert.dll WinDivert32.sys; do
+            test -s "payload-x86/$f"
+          done
 
       - name: MinGW kur
         run: sudo apt-get update && sudo apt-get install -y mingw-w64
@@ -49,6 +164,7 @@ jobs:
           if-no-files-found: error
 
       - name: Release'e koy (pc-latest)
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: pc-latest
@@ -58,4 +174,4 @@ jobs:
             pc/Erisim-32bit.exe
             pc/Siteleri-Ekle.bat
             pc/surum.txt
-          body: "Erisim Windows EXE (v1.19). 64 bit Windows: Erisim.exe (guncelleme ve surucu kontrolu dahil). 32 bit Windows 7: Erisim-32bit.exe (Windows 7 kurulum, guncelleme, hizlandirma, suruculer, internet uygulamalari ve saat duzeltme)."
+          body: "Erisim Windows EXE (v1.20). 64 bit Windows: mevcut Erisim.exe. 32 bit Windows: Scratch erişimi odaklı Erisim-32bit.exe. Windows 7 uyumluluğu gerçek cihazda ayrıca doğrulanmalıdır."

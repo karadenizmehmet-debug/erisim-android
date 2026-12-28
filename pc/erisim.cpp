@@ -21,12 +21,18 @@ using std::min;
 using namespace Gdiplus;
 
 static const wchar_t* APP_NAME = L"Erişim";
-static const wchar_t* APP_VER = L"v1.19";
+static const wchar_t* APP_VER = L"v1.20";
+#ifdef _WIN64
 static const wchar_t* DOMAINS =
     L"scratch.mit.edu,github.com,github.io,githubusercontent.com,githubassets.com,"
     L"steampowered.com,steamcommunity.com,steamstatic.com,steamcontent.com,steamserver.net,"
     L"steamusercontent.com,steam-chat.com,steamgames.com,valvesoftware.com,"
     L"epicgames.com,epicgames.dev,epicgames.net,epicgamescdn.com,unrealengine.com";
+#else
+// 32 bit Windows sürümünde yalnızca Scratch alan adları işlenir.
+static const wchar_t* DOMAINS =
+    L"scratch.mit.edu,recaptcha.net,gstatic.com,wistia.com,wistia.net,akamaihd.net";
+#endif
 static const wchar_t* STRATEGY =
     L" --wf-l3=ipv4 --wf-tcp-out=80,443"
     L" --payload=tls_client_hello"
@@ -56,11 +62,15 @@ static const int W = 360, H = 640;  // istemci alanı (96 DPI)
 enum { BTN_SHARE, BTN_THEME, BTN_SITES, BTN_CIRCLE, BTN_MAIN, BTN_APPS, BTN_BACK, BTN_ADDAPPS, BTN_CLOCK, BTN_SETUP, BTN_UPDATE, BTN_DRIVERS, BTN_RESCAN, BTN_DEVMGR, BTN_DOWNLOAD, BTN_REPORT, BTN_NEWVER, BTN_ROW0,
        BTN_COUNT = BTN_ROW0 + setup7::COUNT };
 
-// 32 bit sürümde (Windows 7) winws2 yoktur, yalnızca internet uygulamaları bölümü çalışır.
+// 64 bit sürümün mevcut kapsamı korunur. 32 bit sürüm yalnızca Scratch için bypass kullanır.
 #ifdef _WIN64
 static const bool HAS_BYPASS = true;
+static const bool SCRATCH_ONLY = false;
+static const bool HAS_SETUP = false;
 #else
-static const bool HAS_BYPASS = false;
+static const bool HAS_BYPASS = true;
+static const bool SCRATCH_ONLY = true;
+static const bool HAS_SETUP = true;
 #endif
 
 static HWND g_hwnd;
@@ -298,11 +308,19 @@ static void StopBypass() {
 
 // ---------- gömülü dosyalar ----------
 struct Embedded { int id; const wchar_t* name; };
+#ifdef _WIN64
 static const Embedded FILES[] = {
     {101, L"winws2.exe"},      {102, L"cygwin1.dll"},     {103, L"WinDivert.dll"},
     {104, L"WinDivert64.sys"}, {105, L"lua\\lib.lua"},    {106, L"lua\\antidpi.lua"},
     {107, L"lua\\auto.lua"},
 };
+#else
+static const Embedded FILES[] = {
+    {101, L"winws2.exe"},      {102, L"cygwin1.dll"},     {103, L"WinDivert.dll"},
+    {104, L"WinDivert32.sys"}, {105, L"lua\\lib.lua"},    {106, L"lua\\antidpi.lua"},
+    {107, L"lua\\auto.lua"},
+};
+#endif
 
 // Dosya gömülü içerikle birebir aynı mı? Yalnızca boyuta bakmak yetmez, dosya yönetici yetkisiyle çalışıyor.
 static bool SameContent(const std::wstring& path, const void* data, DWORD size) {
@@ -333,7 +351,12 @@ static bool WriteIfChanged(const std::wstring& path, const void* data, DWORD siz
 static std::wstring BaseDir() {
     wchar_t b[MAX_PATH];
     if (SHGetFolderPathW(nullptr, CSIDL_PROGRAM_FILES, nullptr, 0, b) != S_OK) return L"";
+#ifdef _WIN64
     return std::wstring(b) + L"\\Erisim";
+#else
+    // x86 ve x64 motor dosyaları aynı klasörde birbirinin üzerine yazılmasın.
+    return std::wstring(b) + L"\\Erisim-32bit";
+#endif
 }
 
 static bool ExtractFiles() {
@@ -439,7 +462,9 @@ static bool OfferVersion() {
 static void StartBypass() {
     StopBypass();
     bool first = !g_bin[0];
+#ifdef _WIN64
     if (first) AddDefenderExclusion();
+#endif
     if (first && !ExtractFiles()) {
         g_err = L"Dosyalar açılamadı (" + std::to_wstring(GetLastError()) + L")";
         return;
@@ -450,9 +475,15 @@ static void StartBypass() {
     std::wstring lua = L" --lua-init=@" + pre + L"lib.lua --lua-init=@" + pre +
                        L"antidpi.lua --lua-init=@" + pre + L"auto.lua";
     std::wstring domains = DOMAINS;
+#ifdef _WIN64
+    // x64 sürümünün özel site listesi ve profilleri aynen korunur.
     std::wstring extra = CustomCsv();
     if (!extra.empty()) domains += L"," + extra;
     std::wstring cmd = L"\"" + exe + L"\"" + lua + STRATEGY + domains + PROFILE2 + PROFILE3;
+#else
+    // x86 sürümünde kullanıcı listesi ve diğer profiller kesinlikle komuta eklenmez.
+    std::wstring cmd = L"\"" + exe + L"\"" + lua + STRATEGY + domains;
+#endif
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
@@ -464,7 +495,7 @@ static void StartBypass() {
     CloseHandle(pi.hThread);
     g_proc = pi.hProcess;
     g_err.clear();
-    ApplyLimit();
+    if (!SCRATCH_ONLY) ApplyLimit();
     CheckVersion(3000);  // GitHub okul ağında ancak erişim açılınca görülebilir
 }
 
@@ -553,12 +584,12 @@ static void Chip(Graphics& g, const Theme& t, REAL cx, REAL y, const wchar_t* la
 
 static void Footer(Graphics& g, const Theme& t, REAL Wd) {
     REAL half = (Wd - S(88)) / 2;
-    if (!HAS_BYPASS) {
+    if (!HAS_BYPASS || HAS_SETUP) {
         g_btn[BTN_UPDATE] = RectF(S(48) + half, S(494), half, S(40));
         FillRound(g, g_btn[BTN_UPDATE], S(12), g_hover == BTN_UPDATE ? t.hover : t.chip, &t.border);
         Text(g, g_checking ? L"Bakılıyor..." : L"Güncellemeler", g_btn[BTN_UPDATE], 14, FontStyleRegular, g_checking ? t.sub : t.text);
     }
-    g_btn[BTN_CLOCK] = RectF(S(40), S(494), HAS_BYPASS ? Wd - S(80) : half, S(40));
+    g_btn[BTN_CLOCK] = RectF(S(40), S(494), (!HAS_BYPASS || HAS_SETUP) ? half : Wd - S(80), S(40));
     FillRound(g, g_btn[BTN_CLOCK], S(12), g_hover == BTN_CLOCK ? t.hover : t.chip, &t.border);
     Text(g, L"Saati düzelt", g_btn[BTN_CLOCK], 14, FontStyleRegular, t.text);
     g_btn[BTN_DRIVERS] = RectF(S(48) + half, S(542), half, S(40));
@@ -566,7 +597,7 @@ static void Footer(Graphics& g, const Theme& t, REAL Wd) {
     Text(g, L"Sürücüler", g_btn[BTN_DRIVERS], 14, FontStyleRegular, t.text);
     g_btn[BTN_SETUP] = RectF(S(40), S(542), half, S(40));
     FillRound(g, g_btn[BTN_SETUP], S(12), g_hover == BTN_SETUP ? t.hover : t.chip, &t.border);
-    Text(g, HAS_BYPASS ? L"Güncellemeler" : L"Windows 7 kurulum", g_btn[BTN_SETUP], HAS_BYPASS ? 14 : 13, FontStyleRegular, t.text);
+    Text(g, HAS_SETUP ? L"Windows 7 kurulum" : L"Güncellemeler", g_btn[BTN_SETUP], 13, FontStyleRegular, t.text);
     Text(g, L"Mehmet Karadeniz, 2026-2027", RectF(0, S(596), Wd, S(24)), 11, FontStyleRegular,
          t.sub);
 }
@@ -769,11 +800,11 @@ static void Paint(HDC hdc) {
     g_btn[BTN_THEME] = RectF(Wd - S(20 + 36), S(12), S(36), S(36));
     g_btn[BTN_SHARE] = RectF(Wd - S(20 + 36 + 6 + 36), S(12), S(36), S(36));
     g_btn[BTN_SITES] = RectF(Wd - S(20 + 36 + 6 + 36 + 6 + 36), S(12), S(36), S(36));
-    if (g_apps || g_setup || g_drv) g_btn[BTN_SITES] = RectF();
+    if (g_apps || g_setup || g_drv || SCRATCH_ONLY) g_btn[BTN_SITES] = RectF();
     for (int i : {BTN_SITES, BTN_SHARE, BTN_THEME}) {
         if (g_hover == i) FillRound(g, g_btn[i], S(10), t.hover);
     }
-    if (!g_apps && !g_setup && !g_drv) Icon(g, L"", g_btn[BTN_SITES], 15, t.text);  // artı: site ekle
+    if (!g_apps && !g_setup && !g_drv && !SCRATCH_ONLY) Icon(g, L"", g_btn[BTN_SITES], 15, t.text);  // artı: site ekle
     Icon(g, L"", g_btn[BTN_SHARE], 15, t.text);
     Icon(g, g_dark ? L"" : L"", g_btn[BTN_THEME], 15, t.text);
 
@@ -830,28 +861,31 @@ static void Paint(HDC hdc) {
     // Site çipleri
     {
         const wchar_t* names[] = {L"Scratch", L"GitHub", L"Steam", L"Epic", L"Xbox"};
+        const int nameCount = SCRATCH_ONLY ? 1 : 5;
         Font cf(L"Segoe UI", S(13), FontStyleRegular, UnitPixel);
         REAL ws[5], total = 0, gap = S(5);
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < nameCount; i++) {
             RectF m;
             g.MeasureString(names[i], -1, &cf, PointF(0, 0), &m);
             ws[i] = m.Width + S(22);
             total += ws[i] + (i ? gap : 0);
         }
         REAL x = cx - total / 2;
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < nameCount; i++) {
             Chip(g, t, x + ws[i] / 2, S(286), names[i]);
             x += ws[i] + gap;
         }
     }
 
-    // Hız sınırı satırı (yazı kutusu bu çerçevenin içinde ayrı bir denetimdir)
-    Text(g, L"Hız sınırı", RectF(S(40), S(332), S(76), S(36)), 14, FontStyleRegular, t.text,
-         StringAlignmentNear);
-    FillRound(g, RectF(S(118), S(334), S(72), S(32)), S(8), t.chip, g_limBad ? &t.danger : &t.border);
-    Text(g, g_limBad ? L"0,5 - 8000 arası yaz" : g_limit > 0 ? L"Mbps" : L"Mbps (sınırsız)",
-         RectF(S(196), S(332), S(156), S(36)), 13, FontStyleRegular, g_limBad ? t.danger : t.sub,
-         StringAlignmentNear);
+    // Hız sınırlayıcı x86 Scratch-only sürümünde etkin değildir.
+    if (!SCRATCH_ONLY) {
+        Text(g, L"Hız sınırı", RectF(S(40), S(332), S(76), S(36)), 14, FontStyleRegular, t.text,
+             StringAlignmentNear);
+        FillRound(g, RectF(S(118), S(334), S(72), S(32)), S(8), t.chip, g_limBad ? &t.danger : &t.border);
+        Text(g, g_limBad ? L"0,5 - 8000 arası yaz" : g_limit > 0 ? L"Mbps" : L"Mbps (sınırsız)",
+             RectF(S(196), S(332), S(156), S(36)), 13, FontStyleRegular, g_limBad ? t.danger : t.sub,
+             StringAlignmentNear);
+    }
 
     // Ana düğme
     g_btn[BTN_MAIN] = RectF(S(40), S(388), Wd - S(80), S(48));
@@ -871,9 +905,13 @@ static void Paint(HDC hdc) {
     }
 
     // İnternet uygulamaları bölümüne geçiş
-    g_btn[BTN_APPS] = RectF(S(40), S(446), Wd - S(80), S(40));
-    FillRound(g, g_btn[BTN_APPS], S(12), g_hover == BTN_APPS ? t.hover : t.chip, &t.border);
-    Text(g, L"İnternet uygulamaları", g_btn[BTN_APPS], 14, FontStyleRegular, t.text);
+    if (!SCRATCH_ONLY) {
+        g_btn[BTN_APPS] = RectF(S(40), S(446), Wd - S(80), S(40));
+        FillRound(g, g_btn[BTN_APPS], S(12), g_hover == BTN_APPS ? t.hover : t.chip, &t.border);
+        Text(g, L"İnternet uygulamaları", g_btn[BTN_APPS], 14, FontStyleRegular, t.text);
+    } else {
+        g_btn[BTN_APPS] = RectF();
+    }
 
     Footer(g, t, Wd);
 
@@ -1126,7 +1164,7 @@ static void ShowSetup(bool on) {
     using namespace setup7;
     g_setup = on;
     g_hover = -1;
-    if (g_limEdit) ShowWindow(g_limEdit, on || g_apps ? SW_HIDE : SW_SHOW);
+    if (g_limEdit) ShowWindow(g_limEdit, on || g_apps || SCRATCH_ONLY ? SW_HIDE : SW_SHOW);
     if (on && !g_work) {
         g_can = Supported();
         g_setupMsg.clear();
@@ -1409,12 +1447,15 @@ static void Click(int id) {
             CheckUpdates7();
             break;
         case BTN_SETUP:
-            if (HAS_BYPASS) {
+            if (HAS_SETUP) {
+                ShowSetup(true);
+            } else if (HAS_BYPASS) {
                 if (OfferVersion()) break;
                 CheckVersion(0);
                 CheckUpdates();
-            } else
+            } else {
                 ShowSetup(true);
+            }
             break;
         case BTN_APPS:
         case BTN_BACK:
@@ -1447,7 +1488,7 @@ static void Click(int id) {
             Share();
             break;
         case BTN_SITES:
-            OpenManager();
+            if (!SCRATCH_ONLY) OpenManager();
             break;
     }
 }
@@ -1458,7 +1499,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             g_hwnd = h;
             ApplyTitleBar();
             SetTimer(h, 1, 700, nullptr);
-            if (HAS_BYPASS) CreateLimit(h);
+            if (HAS_BYPASS && !SCRATCH_ONLY) CreateLimit(h);
             CheckVersion(0);
             return 0;
         case WM_COMMAND:
@@ -1604,8 +1645,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR args, int show) {
         return clockfix::Run(nullptr, g_exe);
     }
 
-    if (!HAS_BYPASS) {
-        // Sessiz çalışma (yalnızca 32 bit sürüm): /indir, /kur [ana sayfa], /rapor,
+    if (HAS_SETUP) {
+        // Sessiz çalışma (32 bit sürüm): /indir, /kur [ana sayfa], /rapor,
         // /guncelle, /hizlandir, /hizlandir-geri. 0 başarı, 3010 yeniden başlatma gerekli.
         int n = 0;
         wchar_t** a = CommandLineToArgvW(GetCommandLineW(), &n);

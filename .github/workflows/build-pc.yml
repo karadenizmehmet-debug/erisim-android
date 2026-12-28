@@ -47,8 +47,9 @@ jobs:
             mingw64-i686-gcc-core
 
       - name: winws2 x86 motorunu ve WinDivert 32 bit sürücüsünü derle/paketle
-        shell: C:\cygwin\bin\bash.exe -eo pipefail '{0}'
+        shell: pwsh
         run: |
+          $bashScript = @'
           set -eu
           export MAKEFLAGS=-j$(nproc)
           curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 \
@@ -67,6 +68,8 @@ jobs:
           wget -O WinDivert.zip https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip
           unzip -j WinDivert.zip "*/x86/WinDivert.dll" "*/x86/WinDivert32.sys" -d output
           zip -j scratch-x86-engine.zip output/*
+          '@
+          $bashScript | & 'C:\cygwin\bin\bash.exe' -s
       - name: Motor dosyalarını yükle
         uses: actions/upload-artifact@v4
         with:

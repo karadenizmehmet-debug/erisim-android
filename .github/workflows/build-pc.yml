@@ -119,7 +119,6 @@ jobs:
 
       - name: x86 motor dosyalarını doğrula
         run: |
-          cd pc
           unzip -q payload-x86/scratch-x86-engine.zip -d payload-x86
           for f in winws2.exe cygwin1.dll WinDivert.dll WinDivert32.sys; do
             test -s "payload-x86/$f"

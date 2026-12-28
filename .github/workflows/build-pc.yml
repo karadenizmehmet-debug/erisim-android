@@ -92,7 +92,8 @@ jobs:
           cd "$ROOT/output"
           zip -j scratch-x86-engine.zip winws2.exe cygwin1.dll WinDivert.dll WinDivert32.sys
           test -s "$ROOT/output/scratch-x86-engine.zip"
-          unzip -l "$ROOT/output/scratch-x86-engine.zip"
+          zip -T scratch-x86-engine.zip
+          ls -l scratch-x86-engine.zip
           '@
           $bashScript = $bashScript -replace "`r", ""
           $bashScript | & 'C:\cygwin\bin\bash.exe' -s

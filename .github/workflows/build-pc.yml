@@ -60,15 +60,17 @@ jobs:
           Copy-Item $dll.FullName 'windivert-x86/WinDivert.dll' -Force
           Copy-Item $sys.FullName 'windivert-x86/WinDivert32.sys' -Force
 
+      - name: LuaJIT kaynak kodunu indir
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://codeload.github.com/openresty/luajit2/tar.gz/refs/tags/v2.1-20250826' -OutFile 'luajit2-v2.1-20250826.tar.gz'
+
       - name: winws2 x86 motorunu derle/paketle
         shell: pwsh
         run: |
           $bashScript = @'
           set -eu
           export MAKEFLAGS=-j$(nproc)
-          curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 \
-            --output luajit2-v2.1-20250826.tar.gz \
-            https://codeload.github.com/openresty/luajit2/tar.gz/refs/tags/v2.1-20250826
           tar -xzf luajit2-v2.1-20250826.tar.gz
           make -C luajit2-2.1-20250826 BUILDMODE=static XCFLAGS="-DLUAJIT_USE_SYSMALLOC -DLUAJIT_DISABLE_FFI -ffat-lto-objects" TARGET_CFLAGS="-Os -ffunction-sections -fdata-sections" TARGET_LDFLAGS="-Wl,--gc-sections"
           make -C luajit2-2.1-20250826 install

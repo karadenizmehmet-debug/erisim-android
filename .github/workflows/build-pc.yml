@@ -90,9 +90,10 @@ jobs:
           test -s "$ROOT/output/WinDivert.dll"
           test -s "$ROOT/output/WinDivert32.sys"
           cd "$ROOT/output"
-          zip -j "$ROOT/scratch-x86-engine.zip" winws2.exe cygwin1.dll WinDivert.dll WinDivert32.sys
-          cd "$ROOT"
-          unzip -l scratch-x86-engine.zip
+          zip -j scratch-x86-engine.zip winws2.exe cygwin1.dll WinDivert.dll WinDivert32.sys
+          test -s "$ROOT/output/scratch-x86-engine.zip"
+          cp "$ROOT/output/scratch-x86-engine.zip" "$ROOT/scratch-x86-engine.zip"
+          unzip -l "$ROOT/scratch-x86-engine.zip"
           '@
           $bashScript = $bashScript -replace "`r", ""
           $bashScript | & 'C:\cygwin\bin\bash.exe' -s

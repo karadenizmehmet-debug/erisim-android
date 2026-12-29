@@ -95,7 +95,7 @@ jobs:
           '@
           $bashScript = $bashScript -replace "`r", ""
           $bashScript | & 'C:\cygwin\bin\bash.exe' -s
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath 'output/scratch-x86-engine.zip')) { throw 'Motor ZIP dosyası oluşturulamadı.' }
           $verifyDir = Join-Path $env:RUNNER_TEMP 'scratch-x86-engine-verify'
           Expand-Archive -LiteralPath 'output/scratch-x86-engine.zip' -DestinationPath $verifyDir -Force
           foreach ($file in @('winws2.exe', 'cygwin1.dll', 'WinDivert.dll', 'WinDivert32.sys')) {

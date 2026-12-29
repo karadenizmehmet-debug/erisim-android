@@ -89,13 +89,15 @@ jobs:
           test -s "$ROOT/output/cygwin1.dll"
           test -s "$ROOT/output/WinDivert.dll"
           test -s "$ROOT/output/WinDivert32.sys"
-          cd "$ROOT/output"
-          zip -j scratch-x86-engine.zip winws2.exe cygwin1.dll WinDivert.dll WinDivert32.sys
-          test -s "$ROOT/output/scratch-x86-engine.zip"
           '@
           $bashScript = $bashScript -replace "`r", ""
           $bashScript | & 'C:\cygwin\bin\bash.exe' -s
-          if (-not (Test-Path -LiteralPath 'output/scratch-x86-engine.zip')) { throw 'Motor ZIP dosyası oluşturulamadı.' }
+          if ($LASTEXITCODE -ne 0) { throw "x86 motor derleme adımı başarısız: $LASTEXITCODE" }
+          $files = @('output/winws2.exe', 'output/cygwin1.dll', 'output/WinDivert.dll', 'output/WinDivert32.sys')
+          foreach ($file in $files) {
+            if (-not (Test-Path -LiteralPath $file) -or (Get-Item -LiteralPath $file).Length -eq 0) { throw "Motor dosyası eksik: $file" }
+          }
+          Compress-Archive -LiteralPath $files -DestinationPath 'output/scratch-x86-engine.zip' -Force
           $verifyDir = Join-Path $env:RUNNER_TEMP 'scratch-x86-engine-verify'
           Expand-Archive -LiteralPath 'output/scratch-x86-engine.zip' -DestinationPath $verifyDir -Force
           foreach ($file in @('winws2.exe', 'cygwin1.dll', 'WinDivert.dll', 'WinDivert32.sys')) {

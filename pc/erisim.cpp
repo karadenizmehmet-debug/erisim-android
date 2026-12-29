@@ -21,7 +21,7 @@ using std::min;
 using namespace Gdiplus;
 
 static const wchar_t* APP_NAME = L"Erişim";
-static const wchar_t* APP_VER = L"v1.19";
+static const wchar_t* APP_VER = L"v1.20";
 static const wchar_t* DOMAINS =
     L"scratch.mit.edu,github.com,github.io,githubusercontent.com,githubassets.com,"
     L"steampowered.com,steamcommunity.com,steamstatic.com,steamcontent.com,steamserver.net,"
@@ -623,7 +623,7 @@ static void PaintApps(Graphics& g, const Theme& t, REAL Wd) {
 }
 
 // ---------- Windows 7 kurulum bölümü ----------
-static const REAL ROW_Y = 122, ROW_H = 28;
+static const REAL ROW_Y = 122, ROW_H = 28, SETUP_H = 26;
 static void PaintSetup(Graphics& g, const Theme& t, REAL Wd) {
     using namespace setup7;
     g_btn[BTN_BACK] = RectF(S(14), S(58), S(32), S(32));
@@ -633,14 +633,14 @@ static void PaintSetup(Graphics& g, const Theme& t, REAL Wd) {
          StringAlignmentNear, L"Segoe UI Semibold");
     Text(g, g_can ? L"İşaretlediklerin sırayla ve sessizce kurulur" : L"Bu PC'de dosyalar indirilir, kurulum Windows 7'de yapılır",
          RectF(S(20), S(92), Wd - S(24), S(22)), 12, FontStyleRegular, t.sub, StringAlignmentNear);
-    RectF box(S(20), S(ROW_Y - 4), Wd - S(40), S(ROW_H * COUNT + 8));
+    RectF box(S(20), S(ROW_Y - 4), Wd - S(40), S(SETUP_H * COUNT + 8));
     FillRound(g, box, S(12), t.chip, &t.border);
     for (int i = 0; i < COUNT; i++) {
-        REAL y = S(ROW_Y + ROW_H * i);
+        REAL y = S(ROW_Y + SETUP_H * i);
         bool usable = g_can || i < PKG_COUNT, on = usable && (g_sel & (1u << i));
-        if (usable) g_btn[BTN_ROW0 + i] = RectF(box.X + S(4), y + S(1), i == HOME ? S(104) : box.Width - S(8), S(ROW_H - 2));
+        if (usable) g_btn[BTN_ROW0 + i] = RectF(box.X + S(4), y + S(1), i == HOME ? S(104) : box.Width - S(8), S(SETUP_H - 2));
         if (g_hover == BTN_ROW0 + i && !g_work) FillRound(g, g_btn[BTN_ROW0 + i], S(8), t.hover);
-        RectF ck(box.X + S(12), y + S(6), S(16), S(16));
+        RectF ck(box.X + S(12), y + S(5), S(16), S(16));
         FillRound(g, ck, S(4), on ? t.accent : t.chip, on ? &t.accent : &t.idle);
         if (on) {
             Pen pen(Color(255, 255, 255, 255), S(2));
@@ -648,11 +648,11 @@ static void PaintSetup(Graphics& g, const Theme& t, REAL Wd) {
                            PointF(ck.X + S(12), ck.Y + S(5))};
             g.DrawLines(&pen, p, 3);
         }
-        Text(g, LABEL[i], RectF(box.X + S(36), y, S(180), S(ROW_H)), 13, FontStyleRegular,
+        Text(g, LABEL[i], RectF(box.X + S(36), y, S(180), S(SETUP_H)), 13, FontStyleRegular,
              usable ? t.text : t.sub, StringAlignmentNear);
         if (i == HOME && g_can && g_sh->state[HOME] != FAILED) continue;  // adres kutusu burada
         LONG st = g_sh->state[i];
-        Text(g, usable ? g_sh->text[i] : L"Windows 7'de", RectF(box.X + S(130), y, box.Width - S(140), S(ROW_H)), 12,
+        Text(g, usable ? g_sh->text[i] : L"Windows 7'de", RectF(box.X + S(130), y, box.Width - S(140), S(SETUP_H)), 12,
              FontStyleRegular, st == DONE ? t.accent : st == FAILED ? t.danger : t.sub, StringAlignmentFar);
     }
     Text(g, g_setupMsg.c_str(), RectF(S(6), S(464), Wd - S(12), S(24)), 12, FontStyleRegular,
@@ -1111,7 +1111,7 @@ static void LayoutHome() {
                              CLEARTYPE_QUALITY, 0, L"Segoe UI");
     SendMessageW(g_homeEdit, WM_SETFONT, (WPARAM)g_homeFont, TRUE);
     if (old) DeleteObject(old);
-    MoveWindow(g_homeEdit, (int)S(132), (int)S(ROW_Y + ROW_H * setup7::HOME + 5), (int)S(198), (int)S(19), TRUE);
+    MoveWindow(g_homeEdit, (int)S(132), (int)S(ROW_Y + SETUP_H * setup7::HOME + 3), (int)S(198), (int)S(19), TRUE);
 }
 static std::wstring HomeUrl() {
     wchar_t b[260] = L"";
@@ -1134,7 +1134,7 @@ static void ShowSetup(bool on) {
         for (int i = 0; i < COUNT; i++) {
             bool have = g_can && Installed(i);
             if (have) g_sel &= ~(1u << i);
-            Set(i, have ? DONE : IDLE, have ? (i == SPEED ? L"yapıldı" : L"kurulu") : Downloaded(i, PackDir()) ? L"indirildi" : L"");
+            Set(i, have ? DONE : IDLE, have ? (i == SPEED ? L"yapıldı" : i == HOMEBTN ? L"ayarlandı" : L"kurulu") : Downloaded(i, PackDir()) ? L"indirildi" : L"");
         }
         OSVERSIONINFOEXW v = OsVer();
         if (v.dwMajorVersion == 6 && v.dwMinorVersion == 1 && !v.wServicePackMajor) {
@@ -1606,7 +1606,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR args, int show) {
 
     if (!HAS_BYPASS) {
         // Sessiz çalışma (yalnızca 32 bit sürüm): /indir, /kur [ana sayfa], /rapor,
-        // /guncelle, /hizlandir, /hizlandir-geri. 0 başarı, 3010 yeniden başlatma gerekli.
+        // /guncelle, /hizlandir, /hizlandir-geri,
+        // /anasayfa-dugmesi, /anasayfa-dugmesi-geri. 0 başarı, 3010 yeniden başlatma gerekli.
         int n = 0;
         wchar_t** a = CommandLineToArgvW(GetCommandLineW(), &n);
         std::wstring c = n > 1 ? a[1] : L"";
@@ -1621,6 +1622,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR args, int show) {
         }
         if (c == L"/hizlandir" || c == L"/hizlandir-geri")
             return setup7::Install(nullptr, c == L"/hizlandir" ? 1u << setup7::SPEED : setup7::UNDO, setup7::DEFAULT_HOME);
+        if (c == L"/anasayfa-dugmesi" || c == L"/anasayfa-dugmesi-geri")
+            return setup7::Install(nullptr, c == L"/anasayfa-dugmesi" ? 1u << setup7::HOMEBTN : setup7::UNDO_BTN, setup7::DEFAULT_HOME);
         if (c == L"/kur") {
             std::wstring u = n > 2 ? a[2] : setup7::DEFAULT_HOME;
             if (!setup7::ValidUrl(u)) return 1;

@@ -15,15 +15,19 @@
 
 namespace setup7 {
 
-enum Item { CERT, SHA2, VC, NET, DX, JAVA, FIREFOX, CHROME, PKG_COUNT, DEFBROWSER = PKG_COUNT, HOME, CLEAN, SPEED, COUNT };
+enum Item { CERT, SHA2, VC, NET, DX, JAVA, FIREFOX, CHROME, PKG_COUNT, DEFBROWSER = PKG_COUNT, HOME, HOMEBTN, CLEAN, SPEED, COUNT };
 static const wchar_t* const LABEL[COUNT] = {
     L"Kök sertifikalar ve TLS 1.2", L"SHA-2 güncellemeleri", L"Visual C++ 2008-2022",
     L".NET Framework 4.8",          L"DirectX 9",            L"Java 8",
     L"Firefox ESR 115",             L"Chrome 109",           L"Chrome'u varsayılan yap",
-    L"Ana sayfa",                   L"Geçici dosyaları temizle", L"Bilgisayarı hızlandır"};
+    L"Ana sayfa",                   L"Ana sayfa düğmesi: Google", L"Geçici dosyaları temizle",
+    L"Bilgisayarı hızlandır"};
 static const wchar_t* const DEFAULT_HOME = L"https://www.eba.gov.tr";
+static const wchar_t* const BUTTON_HOME = L"https://www.google.com";  // Chrome'daki ev düğmesinin adresi
+static const wchar_t* const CHROME_POLICY = L"SOFTWARE\\Policies\\Google\\Chrome";
 static const DWORD ALL = (1u << COUNT) - 1, PACKAGES = (1u << PKG_COUNT) - 1;
 static const DWORD UNDO = 1u << COUNT;  // hızlandırmayı geri al (listede görünmez)
+static const DWORD UNDO_BTN = 1u << (COUNT + 1);  // ana sayfa düğmesini geri al (listede görünmez)
 
 enum State { IDLE, BUSY, DONE, FAILED };
 enum Exit { EXIT_OK = 0, EXIT_FAIL = 1, EXIT_CANCELLED = 4, EXIT_UNSUPPORTED = 5 };
@@ -309,6 +313,7 @@ static const DWORD ROOTS_VERSION = 20261130;  // gömülü sertifika listesinin 
 static const wchar_t* const FAST = L"SOFTWARE\\MehmetKaradeniz\\Erisim\\Hizlandirma";
 static bool Installed(int i) {
     if (i == SPEED) return RegDw(HKEY_LOCAL_MACHINE, FAST, L"Yapildi") >= 2 && RegDw(HKEY_CURRENT_USER, FAST, L"Yapildi");
+    if (i == HOMEBTN) return RegDw(HKEY_LOCAL_MACHINE, OWN, L"AnaSayfaDugmesi") == 1 && RegDw(HKEY_LOCAL_MACHINE, CHROME_POLICY, L"ShowHomeButton") == 1;
     if (i >= PKG_COUNT) return false;
     if (i == CERT && RegDw(HKEY_LOCAL_MACHINE, OWN, L"Sertifika") < ROOTS_VERSION) return false;
     for (const File& f : FILES)
@@ -712,18 +717,78 @@ static bool WriteOurs(const std::wstring& p, const std::string& s, const char* m
     if (IsFile(p) && ReadFileAll(p).find(mark) == std::string::npos) return false;
     return WriteFileAll(p, s);
 }
+// Chrome'da yeni açılacak profillerin ayarı. Açılış adresi boşsa dosyadaki eski adres korunur.
+static bool ChromeInitial(std::string start) {
+    std::wstring c = ChromePath();
+    if (c.empty()) return true;
+    std::wstring p = c.substr(0, c.rfind(L'\\')) + L"\\initial_preferences";
+    if (start.empty() && IsFile(p)) {
+        std::string old = ReadFileAll(p), k = "\"startup_urls\":[\"";
+        size_t a = old.find(k), b = a == std::string::npos ? a : old.find('"', a + k.size());
+        if (b != std::string::npos) start = old.substr(a + k.size(), b - a - k.size());
+    }
+    std::string home = Installed(HOMEBTN) ? U8(BUTTON_HOME) : start;
+    std::string s = "{\"erisim\":1";
+    if (!home.empty())
+        s += ",\"homepage\":\"" + home + "\",\"homepage_is_newtabpage\":false,\"browser\":{\"show_home_button\":true}";
+    if (!start.empty()) s += ",\"session\":{\"restore_on_startup\":4,\"startup_urls\":[\"" + start + "\"]}";
+    return WriteOurs(p, s + "}\n", "\"erisim\"");
+}
+// Ev düğmesi ilke ile her profilde açılır. Adres ilkesini Chrome yalnızca etki alanındaki PC'lerde
+// uygular. Diğerlerinde yeni profiller adresi initial_preferences'tan alır, adresi hiç
+// ayarlanmamış profillerde düğme yeni sekme sayfasını açar.
+static bool HomeButton(bool on) {
+    const HKEY M = HKEY_LOCAL_MACHINE;
+    bool ok = true;
+    if (on) {
+        ok = PutDw(M, CHROME_POLICY, L"ShowHomeButton", 1) && PutDw(M, CHROME_POLICY, L"HomepageIsNewTabPage", 0) &&
+             RegSetKeyValueW(M, CHROME_POLICY, L"HomepageLocation", REG_SZ, BUTTON_HOME,
+                             (DWORD)((wcslen(BUTTON_HOME) + 1) * sizeof(wchar_t))) == ERROR_SUCCESS &&
+             PutDw(M, OWN, L"AnaSayfaDugmesi", 1);
+    } else if (RegDw(M, OWN, L"AnaSayfaDugmesi") == 1) {  // bizim açmadığımız ilkeye dokunulmaz
+        for (const wchar_t* v : {L"ShowHomeButton", L"HomepageIsNewTabPage", L"HomepageLocation"}) {
+            LONG e = RegDeleteKeyValueW(M, CHROME_POLICY, v);
+            ok = (e == ERROR_SUCCESS || e == ERROR_FILE_NOT_FOUND) && ok;
+        }
+        if (ok) RegDeleteKeyValueW(M, OWN, L"AnaSayfaDugmesi");
+    } else {
+        return true;
+    }
+    if (!ChromeInitial("")) Log(L"Ana sayfa düğmesi: initial_preferences yazılamadı");
+    return ok;
+}
+// Profilde daha önce başka bir ana sayfa seçilmişse düğme oraya gider. Bu ayar Chrome'un
+// koruması altındadır, dışarıdan değiştirilmez.
+static bool OtherHomeSet() {
+    wchar_t b[MAX_PATH], dom[256] = L"";
+    DWORD n = 256;
+    if (GetComputerNameExW(ComputerNameDnsDomain, dom, &n) && dom[0]) return false;  // adres ilkesi geçerli
+    if (SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, b) != S_OK) return false;
+    std::wstring d = std::wstring(b) + L"\\Google\\Chrome\\User Data";
+    std::vector<std::wstring> dirs{d + L"\\Default"};
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((d + L"\\Profile *").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do dirs.push_back(d + L"\\" + fd.cFileName);
+        while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    for (const std::wstring& p : dirs)
+        for (const wchar_t* f : {L"\\Secure Preferences", L"\\Preferences"}) {
+            if (!IsFile(p + f)) continue;
+            std::string s = ReadFileAll(p + f);
+            size_t a = s.find("\"homepage\":\"http");
+            if (a == std::string::npos || s.find("\"homepage_is_newtabpage\":false") == std::string::npos) continue;
+            std::string u = s.substr(a + 12, s.find('"', a + 12) - a - 12);
+            if (u.find("://www.google.") == std::string::npos && u.find("://google.") == std::string::npos) return true;
+        }
+    return false;
+}
 static bool MachineHome(const std::wstring& url) {
     std::string u = U8(url);
     int n = 0;
-    bool ok = true;
-    std::wstring c = ChromePath();
-    if (!c.empty()) {
-        std::wstring p = c.substr(0, c.rfind(L'\\')) + L"\\initial_preferences";
-        ok = WriteOurs(p,
-                       "{\"erisim\":1,\"homepage\":\"" + u +
-                           "\",\"homepage_is_newtabpage\":false,\"browser\":{\"show_home_button\":true},"
-                           "\"session\":{\"restore_on_startup\":4,\"startup_urls\":[\"" + u + "\"]}}\n",
-                       "\"erisim\"") && ok;
+    bool ok = ChromeInitial(u);
+    if (!ChromePath().empty()) {
         ShortcutsIn(CSIDL_COMMON_DESKTOPDIRECTORY, L"", url, n);
         ShortcutsIn(CSIDL_COMMON_PROGRAMS, L"", url, n);
     }
@@ -1030,6 +1095,11 @@ static void AdminWork(DWORD mask, const std::wstring& src, const std::wstring& u
             Set(i, ok ? DONE : FAILED, ok ? L"kuruldu" : err);
         }
     }
+    if (mask & UNDO_BTN) Set(HOMEBTN, HomeButton(false) ? BUSY : FAILED, L"geri alınamadı");
+    if (mask & (1u << HOMEBTN)) {
+        bool have = !ChromePath().empty();
+        Set(HOMEBTN, have && HomeButton(true) ? BUSY : FAILED, have ? L"ayarlanamadı" : L"Chrome yok");
+    }
     if (mask & (1u << HOME)) Set(HOME, MachineHome(url) ? BUSY : FAILED, L"ayar dosyası değiştirilemedi");
     if (mask & (1u << CLEAN)) {
         Set(CLEAN, BUSY, L"temizleniyor");
@@ -1053,6 +1123,9 @@ static void UserWork(DWORD mask, const std::wstring& url) {
         UserHome(url);
         if (g_sh->state[HOME] != FAILED) Set(HOME, DONE, L"ayarlandı");
     }
+    if ((mask & (1u << HOMEBTN)) && g_sh->state[HOMEBTN] != FAILED)
+        Set(HOMEBTN, DONE, OtherHomeSet() ? L"adresi elle seç" : L"ayarlandı");
+    if ((mask & UNDO_BTN) && g_sh->state[HOMEBTN] != FAILED) Set(HOMEBTN, DONE, L"geri alındı");
     if (mask & (1u << DEFBROWSER)) {
         std::wstring c = ChromePath();
         DWORD code = 1;
@@ -1117,6 +1190,7 @@ static HANDLE OpenShared(const std::wstring& name, bool create) {
 }
 static int Result(DWORD mask) {
     if ((mask & UNDO) && g_sh->state[SPEED] != DONE) return EXIT_FAIL;
+    if ((mask & UNDO_BTN) && g_sh->state[HOMEBTN] != DONE) return EXIT_FAIL;
     for (int i = 0; i < COUNT; i++)
         if ((mask & (1u << i)) && g_sh->state[i] != DONE) return EXIT_FAIL;
     return g_sh->reboot ? 3010 : EXIT_OK;
@@ -1125,7 +1199,7 @@ static int Result(DWORD mask) {
 static int AdminMain(int argc, wchar_t** argv) {
     if (argc != 6 || !Elevated() || !Supported()) return EXIT_FAIL;
     std::wstring url = argv[4];
-    DWORD mask = wcstoul(argv[2], nullptr, 10) & (ALL | UNDO);
+    DWORD mask = wcstoul(argv[2], nullptr, 10) & (ALL | UNDO | UNDO_BTN);
     if (!ValidUrl(url)) mask &= ~(1u << HOME);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (!OpenShared(argv[3], false)) return EXIT_FAIL;
